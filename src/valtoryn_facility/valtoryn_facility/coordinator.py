@@ -122,7 +122,14 @@ class FleetCoordinator:
         self.route_edges: dict[str, tuple[str, ...]] = {}
         self.route_index: dict[str, int] = {}
         self.offline: set[str] = set()
+        # Indexes that keep lookups independent of backlog size: the order-id
+        # index, the PENDING worklist and each robot's active order. Without them
+        # every submit/lookup/complete scanned ``self.orders`` and per-order cost
+        # grew with the queue (measured by the ``cycle`` benchmark workload).
         self._by_key: dict[str, Order] = {}
+        self._by_id: dict[str, Order] = {}
+        self._pending: list[Order] = []
+        self._active: dict[str, Order] = {}
         self._offline_completions: dict[str, float] = {}
         self.events: list[str] = []
 
@@ -132,7 +139,7 @@ class FleetCoordinator:
         if existing is not None:
             self._log(t, f"idempotent replay for key {request.idempotency_key!r}")
             return existing
-        if any(order.order_id == request.order_id for order in self.orders):
+        if request.order_id in self._by_id:
             raise ValueError(
                 f"order_id {request.order_id!r} already exists with a different idempotency key"
             )
@@ -145,6 +152,7 @@ class FleetCoordinator:
         )
         self.orders.append(order)
         self._by_key[request.idempotency_key] = order
+        self._by_id[order.order_id] = order
         order.history.append(f"t={t:.2f} submitted")
         for node_id in (request.pickup_node, request.dropoff_node):
             if node_id not in self.facility.nodes:
@@ -153,13 +161,14 @@ class FleetCoordinator:
                 order.rejection_detail = f"unknown facility node {node_id!r}"
                 order.history.append(f"t={t:.2f} rejected: unknown node {node_id!r}")
                 return order
+        self._pending.append(order)
         return order
 
     # ---- dispatch -----------------------------------------------------
     def assign_pending(self, t: float = 0.0) -> list[Order]:
         """Dispatch and reserve every PENDING order that can start now."""
         started: list[Order] = []
-        pending = [o for o in self.orders if o.state is OrderState.PENDING]
+        pending = list(self._pending)
         pending.sort(key=lambda o: (-o.request.priority, o.created_at, o.order_id))
         for order in pending:
             assignment = select_robot(
@@ -174,6 +183,8 @@ class FleetCoordinator:
                 )
                 continue
             self._try_start(order, assignment, t, started)
+        # Orders this pass could not start stay queued; the rest left PENDING.
+        self._pending = [o for o in pending if o.state is OrderState.PENDING]
         return started
 
     def _try_start(
@@ -203,6 +214,7 @@ class FleetCoordinator:
         )
         robot = self.robots[robot_id]
         robot.available = False
+        self._active[robot_id] = order
         self.routes[robot_id] = node_ids
         self.route_edges[robot_id] = edge_ids
         self.route_index[robot_id] = 0
@@ -228,10 +240,7 @@ class FleetCoordinator:
 
     # ---- execution ----------------------------------------------------
     def active_order(self, robot_id: str) -> Order | None:
-        for order in self.orders:
-            if order.robot_id == robot_id and order.state is OrderState.IN_PROGRESS:
-                return order
-        return None
+        return self._active.get(robot_id)
 
     def advance_to(self, robot_id: str, node_id: str, t: float = 0.0) -> None:
         """Record that a robot reached ``node_id``; release nodes it has left."""
@@ -296,6 +305,7 @@ class FleetCoordinator:
             self._release(robot_id)
             robot = self.robots[robot_id]
             robot.available = True
+            self._active.pop(robot_id, None)
             self.routes.pop(robot_id, None)
             self.route_edges.pop(robot_id, None)
             self.route_index.pop(robot_id, None)
@@ -328,6 +338,7 @@ class FleetCoordinator:
                 self._release(order.robot_id)
                 robot = self.robots[order.robot_id]
                 robot.available = True
+                self._active.pop(order.robot_id, None)
                 self.routes.pop(order.robot_id, None)
                 self.route_edges.pop(order.robot_id, None)
                 self.route_index.pop(order.robot_id, None)
@@ -345,6 +356,7 @@ class FleetCoordinator:
         if order.robot_id is not None:
             self._release(order.robot_id)
             self.robots[order.robot_id].available = True
+            self._active.pop(order.robot_id, None)
         self._log(t, f"{order_id} failed")
         return order
 
@@ -370,16 +382,23 @@ class FleetCoordinator:
 
     # ---- reporting ----------------------------------------------------
     def _order(self, order_id: str) -> Order:
-        for order in self.orders:
-            if order.order_id == order_id:
-                return order
-        raise KeyError(f"unknown order {order_id!r}")
+        order = self._by_id.get(order_id)
+        if order is None:
+            raise KeyError(f"unknown order {order_id!r}")
+        return order
+
+    def order(self, order_id: str) -> Order:
+        """Look an order up by id through the index (backlog-independent)."""
+        return self._order(order_id)
+
+    def has_order(self, order_id: str) -> bool:
+        return order_id in self._by_id
 
     def _log(self, t: float, message: str) -> None:
         self.events.append(f"t={t:.2f} {message}")
 
     def pending_orders(self) -> list[Order]:
-        return [o for o in self.orders if o.state is OrderState.PENDING]
+        return list(self._pending)
 
     def unfinished_orders(self) -> list[Order]:
         return [

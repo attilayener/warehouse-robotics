@@ -121,6 +121,11 @@ The baseline is deliberately small (ADR-008) and deadlock-free by construction:
 - Comms loss: because the entire route is released to the robot at assignment, a robot that loses
   connectivity finishes its released base and reports on reconnect (FR-F3 store-and-forward). The
   order completes only during that reconciliation and records that comms were lost.
+- **Order bookkeeping is indexed.** Orders are kept in submission order for reporting, but lookup
+  goes through an order-id dict, `PENDING` orders live in a separate worklist, and each robot's
+  active order is tracked in a dict. Submission, id lookup, dispatch and completion therefore cost
+  the same whether the coordinator holds 10 orders or 4,000; no path scans the order list except
+  the reporting snapshots, which are linear by nature (section 8 measures the effect).
 
 ## 6. Order API (FR-F7)
 
@@ -184,22 +189,31 @@ host, at that revision; not reproducible on other hardware]:
 
 | Workload | Sample | Result |
 |---|---|---|
-| `intake` | 2,000 orders | 9,027 orders/s (111 µs/order) |
-| `dispatch` | 2,000 orders, one pass | 233,272 decisions/s; 2 started, 0 pending, 1,998 rejected |
-| `cycle` | 250 / 1,000 / 4,000 lifecycles | 389 / 175 / 135 orders/s (2,574 / 5,714 / 7,429 µs per order) |
+| `intake` | 2,000 orders | 225,251 orders/s (4.4 µs/order) |
+| `dispatch` | 2,000 orders, one pass | 375,912 decisions/s; 2 started, 0 pending, 1,998 rejected |
+| `cycle` | 250 / 1,000 / 4,000 lifecycles | 523 / 526 / 301 orders/s (1,912 / 1,901 / 3,324 µs per order) |
 | `fleet` | 40 orders, 2 robots | 13 completed, 27 rejected `NO_ELIGIBLE_ROBOT`, 0 violations, 431.8 s simulated, 108.4 completed orders per simulated hour |
-| `api` | 1,000 POSTs, 8 clients | 715 req/s; p50 7.19 ms, p95 18.54 ms, p99 26.17 ms; no HTTP errors |
+| `api` | 1,000 POSTs, 8 clients | 853 req/s; p50 7.26 ms, p95 16.41 ms, p99 22.15 ms; no HTTP errors |
 
-The whole run took 42.0 s of wall time. Run-to-run spread on this host is material for the
-short-window numbers: a second run of the same revision measured 12,670 orders/s for `intake`,
-559 orders/s for the 250-order `cycle`, and 726 req/s for the API, so treat the figures as an
-order of magnitude for one developer machine under one interpreter, not as a stable constant.
+The whole run took 19.6 s of wall time. Run-to-run spread on this host is material, especially for
+the short `intake` window: another run of the same revision, minutes earlier, measured 92,908
+orders/s for `intake`, 541 / 545 / 360 orders/s for the three `cycle` sizes, and 825 req/s for the
+API. Treat the figures as an order of magnitude for one developer machine under one interpreter,
+not as a stable constant.
 
 What the numbers show, in plain terms:
 
-- **Per-order cost grows with the backlog.** `cycle` falls from 389 to 135 orders/s as the order
-  list grows from 250 to 4,000, because several coordinator lookups scan the order list. This is a
-  known baseline property, reported rather than hidden; indexing the order list is future work.
+- **Per-order cost no longer grows with the backlog.** Order lookup, pending selection and
+  completion now use the order-id index, the `PENDING` worklist and the per-robot active-order map
+  (section 5) instead of scanning the order list. The `cycle` workload moved from 389 / 175 / 135
+  orders/s to 523 / 526 / 301 orders/s and is flat from 250 to 1,000 lifecycles. The 4,000-order
+  size still reads slower, but that is the host, not the queue: repeating a fixed 250-order workload
+  for the same wall time reproduces the same rise (about 1.7 to 3.7 ms/order at constant backlog),
+  and running the sizes largest-first instead makes 4,000 the fastest of the three (2.93 ms/order).
+  A pre-filled list of 8,000 terminal orders changes a 250-cycle run only within that same spread,
+  so the remaining variation is warm-up and sustained-load behaviour of one developer machine. The
+  figure is reported as measured, not as a claim that the coordinator is now constant-time on any
+  hardware.
 - **Dispatch is cheap per decision, but the baseline does not queue.** With two robots and 50 or
   more orders in one pass, two orders start and the rest are rejected (`NO_ELIGIBLE_ROBOT`: a busy
   robot reads as `UNAVAILABLE`). The coordinator's queue only holds orders whose route is reserved
@@ -224,7 +238,7 @@ accounting and report shape.
 - `python tools/check_facility.py` — 1 document, 0 errors, 0 warnings.
 - `python tools/run_fleet_sim.py` — both move orders `COMPLETED`, payload order denied with the
   missing capability cited, 0 reservation violations, report written to `generated/fleet_report.json`.
-- `python tools/benchmark_fleet.py` — exit 0; full run 42.0 s wall, numbers in section 8
+- `python tools/benchmark_fleet.py` — exit 0; full run 19.6 s wall, numbers in section 8
   (`generated/benchmark_report.json`). `python tools/benchmark_fleet.py --quick` is the CI smoke step.
 - `python -m unittest tests.test_fleet_benchmark -v` — 7 tests, all passing: intake accounting,
   dispatch accounting, lifecycle completion, fleet convergence without violations, API success and

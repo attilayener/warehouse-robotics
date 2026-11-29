@@ -306,13 +306,19 @@
     and the simulator raised `IndexError` releasing lanes; the property now concatenates both legs.
   - `FleetSimulator._sync_movers` reused a finished mover when a robot's next mission had the same
     route, so the robot never moved again; a finished mover is now always replaced.
+- **Defect fixed after the first measurement:** order bookkeeping scanned the order list, so intake
+  and per-order cost grew with the backlog. The coordinator now keeps an order-id index, a
+  `PENDING` worklist and a per-robot active-order map (`coordinator.order`/`has_order` are the public
+  lookups; the API and the benchmark use them). `cycle` went from 389/175/135 to 523/526/301
+  orders/s and is flat from 250 to 1,000 lifecycles; the residual 4,000-order spread is host
+  warm-up, verified with fixed-size repeated rounds and a largest-first run.
 - **Measured numbers** (single host: Windows 11, AMD64 12 logical CPUs, Python 3.14.3): `intake`
-  2,000 orders at 9,027 orders/s; `dispatch` 2,000 orders in one pass at 233,272 decisions/s
-  (2 started, 1,998 rejected — the baseline has no multi-order backlog queue); `cycle` 389/175/135
-  orders/s at 250/1,000/4,000 lifecycles (per-order cost grows with the scanned order list); `fleet`
+  2,000 orders at 225,251 orders/s; `dispatch` 2,000 orders in one pass at 375,912 decisions/s
+  (2 started, 1,998 rejected — the baseline has no multi-order backlog queue); `cycle` 523/526/301
+  orders/s at 250/1,000/4,000 lifecycles; `fleet`
   13 completed of 40 submitted with 0 violations and 108.4 completed orders per simulated hour (the
   rest denied `NO_ELIGIBLE_ROBOT` once the fleet's energy budget ran out — no charging model); `api`
-  715 req/s at concurrency 8 with p50 7.19 ms / p95 18.54 ms / p99 26.17 ms and no HTTP errors. Full
+  853 req/s at concurrency 8 with p50 7.26 ms / p95 16.41 ms / p99 22.15 ms and no HTTP errors. Full
   table and caveats: `docs/architecture/FACILITY_AND_FLEET_LAYER.md` section 8.
 - **CI:** added a `Coordinator throughput benchmark (smoke)` step running
   `python tools/benchmark_fleet.py --quick` to the offline job.

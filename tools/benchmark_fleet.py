@@ -17,9 +17,10 @@ reference facility and reference fleet (`run_fleet_sim.build_fleet`):
 
 The numbers are wall-clock measurements of this process on this host, with the
 Python GIL held by the coordinator; they are not a fleet-throughput prediction
-and say nothing about robot motion, Wi-Fi, ROS 2, Gazebo or a WMS. Several
-coordinator lookups scan the order list, so per-order cost grows with the
-backlog — the ``cycle`` workload reports that scaling rather than hiding it.
+and say nothing about robot motion, Wi-Fi, ROS 2, Gazebo or a WMS. The
+coordinator indexes orders by id, keeps a PENDING worklist and tracks each
+robot's active order, so the ``cycle`` workload should stay near-flat as the
+backlog grows; it is measured and reported rather than assumed.
 
 Exit status is non-zero only when a correctness check fails (an order does not
 complete or an HTTP request does not return 201); there is no speed threshold,
@@ -149,9 +150,7 @@ def bench_cycle(orders: int) -> dict[str, Any]:
         t = float(index)
         coordinator.submit(order_request(index, pickup, dropoff), t)
         coordinator.assign_pending(t)
-        active = next(
-            order for order in coordinator.orders if order.order_id == f"bench-{index:06d}"
-        )
+        active = coordinator.order(f"bench-{index:06d}")
         if active.state is not OrderState.IN_PROGRESS or active.robot_id is None:
             failures.append(f"{index}: order not in progress after dispatch")
             continue
@@ -468,7 +467,7 @@ def main(argv: list[str] | None = None) -> int:
         "notes": [
             "Single-process wall-clock measurement of the coordinator and its "
             "stdlib HTTP binding; no robot, ROS 2, Gazebo, DDS or Wi-Fi is involved.",
-            "Order lookups scan the order list, so per-order cost grows with backlog size.",
+            "Coordinator lookups use the order-id index, so per-order cost does not grow with backlog size.",
             "No speed threshold is asserted; CI hardware differs from developer hosts.",
         ],
     }
