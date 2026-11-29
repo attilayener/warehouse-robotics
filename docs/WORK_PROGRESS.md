@@ -350,6 +350,24 @@
 - `python tools/check_docs.py`, `python tools/check_config.py`, `python tools/check_interfaces.py`:
   unchanged and passing after the documentation and CI edits.
 
+## CI execution
+
+- **First recorded run.** The repository's Actions had produced no runs at all, although the
+  `checks-and-ros-build` workflow was present on `main` and repository Actions permissions reported
+  `enabled: true` with `allowed_actions: all`. The workflow only triggered on `push` to `main` and on
+  pull requests, so `workflow_dispatch` was added and run
+  [46259839917](https://github.com/panditbhavik15/warehouse-robotics/actions/runs/46259839917) was
+  dispatched on `8d178a7` (2026-11-29). All three jobs passed:
+  `static-and-unit-checks` in 31 s (documentation, config, interface, facility, fleet-simulation, order
+  API, benchmark smoke, URDF/launch/kinematics generation and the offline unit tests), and
+  `ros-jazzy-build-and-test` in 105 s in parallel, then `gazebo-harmonic-nav2-simulation` in 420 s
+  (`colcon build`, `tools/run_scenarios.py --runs 3`, 29,046-byte
+  `simulation-scenario-artifacts` uploaded). This is the first CI evidence behind the README's
+  *Compiled* and *Simulated* statements; it is still E1 simulation evidence and not a safety claim.
+- **Unresolved:** the pushes to `main` before this produced no workflow runs. A manual dispatch was
+  accepted immediately, so the workflow, its permissions and the runner images are sound; why the
+  `push` trigger stayed silent is not established.
+
 ## Remaining work
 
 - **Owner Decision on Distro Pin:** Confirm choice between Option 1 (Jazzy Jalisco on Ubuntu 24.04 LTS, active baseline) and Option 2/3.
