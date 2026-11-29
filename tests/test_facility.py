@@ -100,6 +100,48 @@ def move_order(order_id: str, pickup: str, dropoff: str, **kwargs) -> OrderReque
     )
 
 
+class _ScannedOrderList(list):
+    """Stand-in for ``FleetCoordinator.orders`` that counts examined elements.
+
+    The coordinator keeps every order ever submitted in that list for
+    reporting. Nothing on the lookup path may walk it: idempotent replay,
+    ``order``, ``has_order`` and ``active_order`` must stay independent of the
+    backlog, or the per-order cost the ``cycle`` benchmark measures climbs with
+    the queue again. A scan shows up here as a non-zero ``examined`` count.
+    """
+
+    def __init__(self, iterable=()):
+        super().__init__(iterable)
+        self.examined = 0
+
+    def reset(self) -> None:
+        self.examined = 0
+
+    def __iter__(self):
+        for item in super().__iter__():
+            self.examined += 1
+            yield item
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            self.examined += len(range(*index.indices(len(self))))
+        else:
+            self.examined += 1
+        return super().__getitem__(index)
+
+    def __contains__(self, value):
+        self.examined += len(self)
+        return super().__contains__(value)
+
+    def index(self, *args):
+        self.examined += len(self)
+        return super().index(*args)
+
+    def count(self, value):
+        self.examined += len(self)
+        return super().count(value)
+
+
 class FacilityModelTests(unittest.TestCase):
     def setUp(self):
         self.facility = load_facility(FACILITY_PATH)
@@ -449,6 +491,45 @@ class CoordinatorTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             coordinator.submit(other)
+
+    def test_order_lookups_do_not_scan_the_order_list(self):
+        # Regression guard for the indexed order bookkeeping. Cost is asserted
+        # by counting elements examined, not by timing, so it cannot go flaky
+        # on a loaded CI runner: a lookup over 2,000 orders must examine none.
+        coordinator = FleetCoordinator(
+            self.facility, {"amr_01": robot("amr_01", "pick_1")}
+        )
+        orders = _ScannedOrderList()
+        coordinator.orders = orders
+        for index in range(2000):
+            coordinator.submit(move_order(f"o{index:04d}", "pick_1", "drop_1"))
+        self.assertEqual(len(coordinator.orders), 2000)
+
+        orders.reset()
+        hit = coordinator.order("o1999")
+        self.assertEqual(hit.order_id, "o1999")
+        self.assertTrue(coordinator.has_order("o1999"))
+        self.assertFalse(coordinator.has_order("nonexistent"))
+        with self.assertRaises(KeyError):
+            coordinator.order("nonexistent")
+        self.assertIsNone(coordinator.active_order("amr_01"))
+        # Replaying an idempotency key is a pure index lookup too.
+        self.assertIs(coordinator.submit(move_order("o1999", "pick_1", "drop_1")), hit)
+        self.assertEqual(
+            orders.examined, 0, "an order lookup walked the whole order list"
+        )
+
+        # Dispatching and reading the active order must not walk it either.
+        started = coordinator.assign_pending(t=1.0)
+        self.assertEqual(len(started), 1)
+        self.assertIs(coordinator.active_order("amr_01"), started[0])
+        self.assertEqual(
+            orders.examined, 0, "dispatch or active-order lookup scanned the order list"
+        )
+
+        # The detector must catch a real scan, or the guard above proves nothing.
+        list(coordinator.orders)
+        self.assertGreater(orders.examined, 0)
 
     def test_whole_route_reservation_queues_second_robot(self):
         robots = {

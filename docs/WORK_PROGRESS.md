@@ -312,6 +312,12 @@
   lookups; the API and the benchmark use them). `cycle` went from 389/175/135 to 523/526/301
   orders/s and is flat from 250 to 1,000 lifecycles; the residual 4,000-order spread is host
   warm-up, verified with fixed-size repeated rounds and a largest-first run.
+- **Regression guard for the fix:** `tests/test_facility.py` now wraps `FleetCoordinator.orders` in a
+  list that counts the elements a scan examines, then asserts that idempotent replay, `order`,
+  `has_order` (hit and miss), `assign_pending` and `active_order` examine zero orders out of 2,000.
+  The assertion is a count, not a timing threshold, so it cannot go flaky on a CI runner; the test
+  also proves the detector catches a real scan. Restoring the pre-fix list scan makes it fail with
+  `8000 != 0` (four lookups × 2,000 orders).
 - **Measured numbers** (single host: Windows 11, AMD64 12 logical CPUs, Python 3.14.3): `intake`
   2,000 orders at 225,251 orders/s; `dispatch` 2,000 orders in one pass at 375,912 decisions/s
   (2 started, 1,998 rejected — the baseline has no multi-order backlog queue); `cycle` 523/526/301
@@ -331,10 +337,10 @@
 - `python tools/run_fleet_sim.py`: `move-1001` and `move-1002` `COMPLETED` (18.75 s each, simulated);
   `transfer-2001` denied `NO_ELIGIBLE_ROBOT` citing the missing/unverified payload capability;
   0 reservation violations; `generated/fleet_report.json` written.
-- `python -m unittest tests.test_facility -v`: 42 tests passed (schema/structural validation, routing
+- `python -m unittest tests.test_facility -v`: 43 tests passed (schema/structural validation, routing
   with speed limits and blocked lanes, exporter round-trip and VDA 5050 horizon rules, default-deny
   dispatch, queueing, idempotency, verification parking, comms-loss reconciliation, determinism,
-  reservation release).
+  reservation release, and backlog-independent order lookups).
 - `python -m unittest tests.test_fleet_api -v`: 29 tests passed against a real loopback HTTP server
   (intake, idempotent replay, 409 conflicts, validation errors, default-deny dispatch, reservation and
   queueing, ambiguous outcome and verification, comms-loss reconciliation, robot callbacks, state

@@ -243,10 +243,11 @@ accounting and report shape.
 - `python -m unittest tests.test_fleet_benchmark -v` — 7 tests, all passing: intake accounting,
   dispatch accounting, lifecycle completion, fleet convergence without violations, API success and
   order count, percentile edges, and failure reporting for an incomplete cycle.
-- `python -m unittest tests.test_facility -v` — 42 tests, all passing: schema and structural
+- `python -m unittest tests.test_facility -v` — 43 tests, all passing: schema and structural
   validation, routing with speed limits and blocked lanes, exporter round-trip and VDA 5050 horizon
   rules, default-deny dispatch, queueing, idempotency, verification parking, comms-loss
-  reconciliation, determinism, and reservation release.
+  reconciliation, determinism, reservation release, and a guard asserting that submission replay,
+  `order`, `has_order`, dispatch and `active_order` never walk the order list.
 - `python -m unittest tests.test_fleet_api -v` — 29 tests, all passing, exercising the order API over a
   real `ThreadingHTTPServer` on an ephemeral loopback port: intake, idempotent replay, key/order-id
   conflicts, validation errors, default-deny dispatch, reservation and queueing, ambiguous outcome and
