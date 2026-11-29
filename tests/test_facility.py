@@ -472,6 +472,24 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(coordinator.node_owner, {})
         self.assertEqual(coordinator.edge_owner, {})
 
+    def test_route_that_revisits_a_node_can_be_traversed(self):
+        # drop_1 -> pick_1 -> drop_2 retraces the north aisle, so the route
+        # visits the same node twice; progressing through it must still work.
+        coordinator = FleetCoordinator(
+            self.facility, {"amr_01": robot("amr_01", "drop_1")}
+        )
+        order = coordinator.submit(move_order("o1", "pick_1", "drop_2"))
+        coordinator.assign_pending()
+        self.assertEqual(order.state, OrderState.IN_PROGRESS)
+        self.assertGreater(len(order.route_nodes), len(set(order.route_nodes)))
+        for node_id in order.route_nodes:
+            coordinator.advance_to("amr_01", node_id)
+        completed = coordinator.complete_route("amr_01")
+        self.assertIsNotNone(completed)
+        self.assertEqual(order.state, OrderState.COMPLETED)
+        self.assertEqual(coordinator.node_owner, {})
+        self.assertEqual(coordinator.edge_owner, {})
+
     def test_ambiguous_outcome_needs_verification(self):
         coordinator = FleetCoordinator(
             self.facility, {"amr_01": robot("amr_01", "pick_1")}
@@ -541,6 +559,22 @@ class FleetSimulationTests(unittest.TestCase):
             "amr_01": robot("amr_01", "pick_1"),
             "amr_02": robot("amr_02", "pick_2"),
         }
+
+    def test_robot_can_run_sequential_missions(self):
+        coordinator = FleetCoordinator(
+            self.facility, {"amr_01": robot("amr_01", "pick_1")}
+        )
+        coordinator.submit(move_order("o1", "pick_1", "drop_1"))
+        simulator = FleetSimulator(coordinator)
+        simulator.run(max_seconds=600)
+        coordinator.submit(move_order("o2", "pick_1", "drop_2"))
+        report = simulator.run(max_seconds=600)
+        self.assertTrue(report["converged"])
+        self.assertEqual(report["violations"], [])
+        self.assertEqual(
+            [order["state"] for order in report["orders"]],
+            [OrderState.COMPLETED.value, OrderState.COMPLETED.value],
+        )
 
     def test_two_robots_complete_independent_missions(self):
         coordinator = FleetCoordinator(self.facility, self._fleet())

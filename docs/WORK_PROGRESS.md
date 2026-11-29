@@ -1,7 +1,7 @@
 # Work progress — Phase 1 decision gates & Phase 2 implementation
 
 > Persistent checkpoint for multi-session work. Update after each completed milestone.
-> Last updated: 2026-11-27.
+> Last updated: 2026-11-29.
 
 ## Completed work
 
@@ -287,13 +287,45 @@
   clock synchronisation or WMS adapter, and the contract has not been exercised against a real WMS. It is
   documented as a skeleton in `docs/architecture/FACILITY_AND_FLEET_LAYER.md` section 6.
 
+## Phase 4 coordinator throughput benchmark
+
+- **Tool (`tools/benchmark_fleet.py`):** one stdlib-only benchmark with five workloads — `intake`
+  (submission cost), `dispatch` (one `assign_pending` pass over a backlog), `cycle` (sequential full
+  lifecycles at 250/1,000/4,000 orders), `fleet` (closed-loop saturation run through
+  `FleetSimulator`) and `api` (concurrent `POST /api/v1/orders` over loopback HTTP with latency
+  percentiles). Report to `generated/benchmark_report.json` (git-ignored); exit status is non-zero only
+  on correctness failures, never on a slow number.
+- **Tests (`tests/test_fleet_benchmark.py`):** 7 tests running the workloads at tiny sizes; they assert
+  accounting and report shape only, no timing thresholds.
+- **Defects found and fixed by the benchmark** (regression tests added in `tests/test_facility.py`):
+  - `Coordinator.advance_to` used the first occurrence of a visited node, so a route that retraces a
+    node raised "cannot move backwards" instead of advancing; it now searches from the current index.
+    It also released a lane/node in the passed prefix even when the route visits it again later, which
+    dropped a reservation the robot still needed.
+  - `Assignment.edge_ids` deduplicated lanes, so edge ids no longer aligned 1:1 with node transitions
+    and the simulator raised `IndexError` releasing lanes; the property now concatenates both legs.
+  - `FleetSimulator._sync_movers` reused a finished mover when a robot's next mission had the same
+    route, so the robot never moved again; a finished mover is now always replaced.
+- **Measured numbers** (single host: Windows 11, AMD64 12 logical CPUs, Python 3.14.3): `intake`
+  2,000 orders at 9,027 orders/s; `dispatch` 2,000 orders in one pass at 233,272 decisions/s
+  (2 started, 1,998 rejected — the baseline has no multi-order backlog queue); `cycle` 389/175/135
+  orders/s at 250/1,000/4,000 lifecycles (per-order cost grows with the scanned order list); `fleet`
+  13 completed of 40 submitted with 0 violations and 108.4 completed orders per simulated hour (the
+  rest denied `NO_ELIGIBLE_ROBOT` once the fleet's energy budget ran out — no charging model); `api`
+  715 req/s at concurrency 8 with p50 7.19 ms / p95 18.54 ms / p99 26.17 ms and no HTTP errors. Full
+  table and caveats: `docs/architecture/FACILITY_AND_FLEET_LAYER.md` section 8.
+- **CI:** added a `Coordinator throughput benchmark (smoke)` step running
+  `python tools/benchmark_fleet.py --quick` to the offline job.
+- **Documentation:** benchmark section and numbers in `docs/architecture/FACILITY_AND_FLEET_LAYER.md`,
+  plus roadmap Phase 4 status and README evidence wording.
+
 ## Validation results (Phase 4 software baseline)
 
 - `python tools/check_facility.py`: 1 document, 0 errors, 0 warnings.
 - `python tools/run_fleet_sim.py`: `move-1001` and `move-1002` `COMPLETED` (18.75 s each, simulated);
   `transfer-2001` denied `NO_ELIGIBLE_ROBOT` citing the missing/unverified payload capability;
   0 reservation violations; `generated/fleet_report.json` written.
-- `python -m unittest tests.test_facility -v`: 40 tests passed (schema/structural validation, routing
+- `python -m unittest tests.test_facility -v`: 42 tests passed (schema/structural validation, routing
   with speed limits and blocked lanes, exporter round-trip and VDA 5050 horizon rules, default-deny
   dispatch, queueing, idempotency, verification parking, comms-loss reconciliation, determinism,
   reservation release).
@@ -313,7 +345,8 @@
 - **Phase 4 remaining items:** Multi-robot Gazebo Harmonic bring-up (second AMR, per-robot namespaces and
   costmaps); ROS 2 node publishing `FacilityMap` and consuming orders; RMF/LIF export verification against
   upstream tooling; VDA 5050 v3 gateway transport and conformance (gate G-E); order API hardening
-  (auth, TLS, persistence, WMS contract validation); coordination throughput measurement under fleet load.
+  (auth, TLS, persistence, WMS contract validation); throughput characterisation beyond one host and one
+  closed-loop scenario (section 8 of the facility layer document).
 
 ## Exact next action
 

@@ -75,11 +75,11 @@ class Assignment:
 
     @property
     def edge_ids(self) -> tuple[str, ...]:
-        return tuple(
-            dict.fromkeys(
-                self.route_to_pickup.edge_ids + self.route_to_dropoff.edge_ids
-            )
-        )
+        # One entry per node-to-node transition, so a route that retraces a
+        # lane keeps the same length as its node list minus one. Deduplicating
+        # here would break the index alignment the coordinator and simulator
+        # rely on when they release lanes as the robot advances.
+        return self.route_to_pickup.edge_ids + self.route_to_dropoff.edge_ids
 
     @property
     def duration(self) -> float:

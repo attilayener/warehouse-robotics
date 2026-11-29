@@ -240,14 +240,30 @@ class FleetCoordinator:
             raise KeyError(f"robot {robot_id!r} holds no route")
         if node_id not in route:
             raise KeyError(f"node {node_id!r} is not on the route of {robot_id!r}")
-        index = route.index(node_id)
-        if index < self.route_index[robot_id]:
-            raise ValueError(f"{robot_id!r} cannot move backwards along its route")
+        # A route may legitimately revisit a node (a pickup that is not on the
+        # way from the robot's position to the dropoff forces a retrace), so
+        # look for the node from the current index onwards, never before it.
+        current = self.route_index[robot_id]
+        try:
+            index = route.index(node_id, current)
+        except ValueError:
+            raise ValueError(
+                f"{robot_id!r} cannot move backwards along its route"
+            ) from None
+        # Only release a node/lane that the route does not visit again: a route
+        # that retraces a lane lists it twice, and releasing it on the first pass
+        # would drop the reservation the robot still needs later.
+        upcoming_nodes = set(route[index:])
         for passed in route[:index]:
+            if passed in upcoming_nodes:
+                continue
             if self.node_owner.get(passed) == robot_id:
                 del self.node_owner[passed]
         edges = self.route_edges[robot_id]
+        upcoming_edges = set(edges[index:])
         for passed_edge in edges[:index]:
+            if passed_edge in upcoming_edges:
+                continue
             if self.edge_owner.get(passed_edge) == robot_id:
                 del self.edge_owner[passed_edge]
         self.route_index[robot_id] = index

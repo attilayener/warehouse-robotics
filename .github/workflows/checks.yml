@@ -36,6 +36,9 @@ jobs:
       - name: Order API smoke test
         run: python tools/serve_fleet_api.py --self-check --port 0 --quiet
 
+      - name: Coordinator throughput benchmark (smoke)
+        run: python tools/benchmark_fleet.py --quick --report /tmp/benchmark_report.json
+
       - name: URDF generation smoke test
         run: python tools/gen_urdf.py config/robots/ref-amr-diff-v1.yaml --backend mock --out /tmp/ref-amr.urdf
 
