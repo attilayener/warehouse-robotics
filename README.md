@@ -1,5 +1,7 @@
 # Valtoryn Warehouse Robotics
 
+[![checks-and-ros-build](https://github.com/panditbhavik15/warehouse-robotics/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/panditbhavik15/warehouse-robotics/actions/workflows/checks.yml)
+
 An open-source effort to build a **fully modular autonomous warehouse robotics platform**: one software platform
 that can run on different robot chassis, locomotion types, sensor sets and payload modules, from simulation through
 hardware-in-the-loop to physical deployment.
