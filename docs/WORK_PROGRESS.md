@@ -364,9 +364,23 @@
   (`colcon build`, `tools/run_scenarios.py --runs 3`, 29,046-byte
   `simulation-scenario-artifacts` uploaded). This is the first CI evidence behind the README's
   *Compiled* and *Simulated* statements; it is still E1 simulation evidence and not a safety claim.
-- **Unresolved:** the pushes to `main` before this produced no workflow runs. A manual dispatch was
-  accepted immediately, so the workflow, its permissions and the runner images are sound; why the
-  `push` trigger stayed silent is not established.
+- **Root cause of the silent `push` trigger (resolved).** This repository is a fork of
+  `valtoryn/warehouse-robotics`. GitHub does not run workflows in a forked repository until the fork's
+  workflow gate is activated (documented under *Workflows in forked repositories* in the events
+  reference); until then `push` and `pull_request` events create no run, while `workflow_dispatch` is
+  unaffected. The gate is not exposed by `GET /repos/{owner}/{repo}/actions/permissions`, which
+  reported `enabled: true` / `allowed_actions: all` the whole time, which is why the earlier
+  investigation did not find it.
+- **Fix applied.** `PUT /repos/panditbhavik15/warehouse-robotics/actions/permissions` with
+  `{"enabled": true, "allowed_actions": "all"}` (HTTP 204) — the same call the Actions-tab
+  *I understand my workflows, go ahead and enable them* banner makes — followed by
+  `PUT .../actions/workflows/432425640/enable`. Push-triggered CI has been verified twice since.
+- **Push-triggered run evidence.** Run
+  [46268711876](https://github.com/panditbhavik15/warehouse-robotics/actions/runs/46268711876) was
+  created by the `push` event on `3ce1e94` with no manual dispatch, and passed all three jobs:
+  `static-and-unit-checks` 30 s, `ros-jazzy-build-and-test` 117 s, `gazebo-harmonic-nav2-simulation`
+  378 s, 28,810-byte `simulation-scenario-artifacts`. The `workflow_dispatch` trigger is kept, so a
+  run can still be started by hand.
 
 ## Remaining work
 
