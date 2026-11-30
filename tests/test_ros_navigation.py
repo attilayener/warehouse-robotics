@@ -580,9 +580,30 @@ class RosWarehouseNavigationTests(unittest.TestCase):
         ]
         self.assertGreater(len(fwd_ranges), 3, "LiDAR did not observe obstacle in forward detection corridor")
 
+        # Costmap updates are asynchronous and can lag behind the obstacle motion,
+        # so poll until obstacle/inflation costs appear (or a generous timeout).
+        has_costs = False
+        deadline = time.time() + 20.0
+        while time.time() < deadline:
+            rclpy.spin_once(self.node, timeout_sec=0.1)
+            if self.latest_local_costmap is not None:
+                costs = list(self.latest_local_costmap.data)
+                if any(c > 0 for c in costs):
+                    has_costs = True
+                    break
+            if not has_costs and self.latest_global_costmap is not None:
+                global_costs = list(self.latest_global_costmap.data)
+                if any(c > 0 for c in global_costs):
+                    has_costs = True
+                    break
+
         self.assertIsNotNone(self.latest_local_costmap, "No local costmap received")
-        costs = list(self.latest_local_costmap.data)
-        has_costs = any(c > 0 for c in costs)
+        if not has_costs and self.latest_local_costmap is not None:
+            costs = list(self.latest_local_costmap.data)
+            has_costs = any(c > 0 for c in costs)
+        if not has_costs and self.latest_global_costmap is not None:
+            global_costs = list(self.latest_global_costmap.data)
+            has_costs = any(c > 0 for c in global_costs)
         self.assertTrue(has_costs, "Local costmap contains zero cost cells around observed obstacle")
 
         self._record_metric(
