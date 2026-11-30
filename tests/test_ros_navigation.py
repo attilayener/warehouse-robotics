@@ -435,6 +435,8 @@ class RosWarehouseNavigationTests(unittest.TestCase):
         # Spin to allow costmap obstacle layer to incorporate laser scans.
         # Costmap updates are asynchronous and can lag behind the first scan,
         # so poll until obstacle/inflation costs appear (or a generous timeout).
+        # Only the local costmap counts here: this test checks that /scan marks
+        # obstacles near the robot, not that the global map knows the layout.
         has_obstacles = False
         deadline = time.time() + 20.0
         while time.time() < deadline:
@@ -444,20 +446,8 @@ class RosWarehouseNavigationTests(unittest.TestCase):
                 if any(c > 0 for c in local_costs):
                     has_obstacles = True
                     break
-            if (not has_obstacles) and self.latest_global_costmap is not None:
-                global_costs = list(self.latest_global_costmap.data)
-                if any(c > 0 for c in global_costs):
-                    has_obstacles = True
-                    break
 
-        # Check local costmap for marked obstacles
-        if not has_obstacles and self.latest_local_costmap is not None:
-            local_costs = list(self.latest_local_costmap.data)
-            has_obstacles = any(c > 0 for c in local_costs)
-        if not has_obstacles and self.latest_global_costmap is not None:
-            global_costs = list(self.latest_global_costmap.data)
-            has_obstacles = any(c > 0 for c in global_costs)
-        self.assertTrue(has_obstacles, "Costmaps contain zero obstacle or inflation costs")
+        self.assertTrue(has_obstacles, "Local costmap contains zero obstacle or inflation costs")
 
         # Verify laser scan valid reflection points exist
         valid_ranges = [r for r in self.latest_scan.ranges if self.latest_scan.range_min <= r <= self.latest_scan.range_max]
