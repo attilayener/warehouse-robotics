@@ -584,6 +584,8 @@ class RosWarehouseNavigationTests(unittest.TestCase):
 
         # Costmap updates are asynchronous and can lag behind the obstacle motion,
         # so poll until obstacle/inflation costs appear (or a generous timeout).
+        # Only the local costmap counts here: this scenario checks that the moving
+        # obstacle is seen near the robot, not that the global map knows the layout.
         has_costs = False
         deadline = time.time() + 20.0
         while time.time() < deadline:
@@ -591,11 +593,6 @@ class RosWarehouseNavigationTests(unittest.TestCase):
             if self.latest_local_costmap is not None:
                 costs = list(self.latest_local_costmap.data)
                 if any(c > 0 for c in costs):
-                    has_costs = True
-                    break
-            if not has_costs and self.latest_global_costmap is not None:
-                global_costs = list(self.latest_global_costmap.data)
-                if any(c > 0 for c in global_costs):
                     has_costs = True
                     break
 
