@@ -1,7 +1,7 @@
 # Work progress — Phase 1 decision gates & Phase 2 implementation
 
 > Persistent checkpoint for multi-session work. Update after each completed milestone.
-> Last updated: 2026-11-27.
+> Last updated: 2026-11-29.
 
 ## Completed work
 
@@ -287,16 +287,60 @@
   clock synchronisation or WMS adapter, and the contract has not been exercised against a real WMS. It is
   documented as a skeleton in `docs/architecture/FACILITY_AND_FLEET_LAYER.md` section 6.
 
+## Phase 4 coordinator throughput benchmark
+
+- **Tool (`tools/benchmark_fleet.py`):** one stdlib-only benchmark with five workloads — `intake`
+  (submission cost), `dispatch` (one `assign_pending` pass over a backlog), `cycle` (sequential full
+  lifecycles at 250/1,000/4,000 orders), `fleet` (closed-loop saturation run through
+  `FleetSimulator`) and `api` (concurrent `POST /api/v1/orders` over loopback HTTP with latency
+  percentiles). Report to `generated/benchmark_report.json` (git-ignored); exit status is non-zero only
+  on correctness failures, never on a slow number.
+- **Tests (`tests/test_fleet_benchmark.py`):** 7 tests running the workloads at tiny sizes; they assert
+  accounting and report shape only, no timing thresholds.
+- **Defects found and fixed by the benchmark** (regression tests added in `tests/test_facility.py`):
+  - `Coordinator.advance_to` used the first occurrence of a visited node, so a route that retraces a
+    node raised "cannot move backwards" instead of advancing; it now searches from the current index.
+    It also released a lane/node in the passed prefix even when the route visits it again later, which
+    dropped a reservation the robot still needed.
+  - `Assignment.edge_ids` deduplicated lanes, so edge ids no longer aligned 1:1 with node transitions
+    and the simulator raised `IndexError` releasing lanes; the property now concatenates both legs.
+  - `FleetSimulator._sync_movers` reused a finished mover when a robot's next mission had the same
+    route, so the robot never moved again; a finished mover is now always replaced.
+- **Defect fixed after the first measurement:** order bookkeeping scanned the order list, so intake
+  and per-order cost grew with the backlog. The coordinator now keeps an order-id index, a
+  `PENDING` worklist and a per-robot active-order map (`coordinator.order`/`has_order` are the public
+  lookups; the API and the benchmark use them). `cycle` went from 389/175/135 to 523/526/301
+  orders/s and is flat from 250 to 1,000 lifecycles; the residual 4,000-order spread is host
+  warm-up, verified with fixed-size repeated rounds and a largest-first run.
+- **Regression guard for the fix:** `tests/test_facility.py` now wraps `FleetCoordinator.orders` in a
+  list that counts the elements a scan examines, then asserts that idempotent replay, `order`,
+  `has_order` (hit and miss), `assign_pending` and `active_order` examine zero orders out of 2,000.
+  The assertion is a count, not a timing threshold, so it cannot go flaky on a CI runner; the test
+  also proves the detector catches a real scan. Restoring the pre-fix list scan makes it fail with
+  `8000 != 0` (four lookups × 2,000 orders).
+- **Measured numbers** (single host: Windows 11, AMD64 12 logical CPUs, Python 3.14.3): `intake`
+  2,000 orders at 225,251 orders/s; `dispatch` 2,000 orders in one pass at 375,912 decisions/s
+  (2 started, 1,998 rejected — the baseline has no multi-order backlog queue); `cycle` 523/526/301
+  orders/s at 250/1,000/4,000 lifecycles; `fleet`
+  13 completed of 40 submitted with 0 violations and 108.4 completed orders per simulated hour (the
+  rest denied `NO_ELIGIBLE_ROBOT` once the fleet's energy budget ran out — no charging model); `api`
+  853 req/s at concurrency 8 with p50 7.26 ms / p95 16.41 ms / p99 22.15 ms and no HTTP errors. Full
+  table and caveats: `docs/architecture/FACILITY_AND_FLEET_LAYER.md` section 8.
+- **CI:** added a `Coordinator throughput benchmark (smoke)` step running
+  `python tools/benchmark_fleet.py --quick` to the offline job.
+- **Documentation:** benchmark section and numbers in `docs/architecture/FACILITY_AND_FLEET_LAYER.md`,
+  plus roadmap Phase 4 status and README evidence wording.
+
 ## Validation results (Phase 4 software baseline)
 
 - `python tools/check_facility.py`: 1 document, 0 errors, 0 warnings.
 - `python tools/run_fleet_sim.py`: `move-1001` and `move-1002` `COMPLETED` (18.75 s each, simulated);
   `transfer-2001` denied `NO_ELIGIBLE_ROBOT` citing the missing/unverified payload capability;
   0 reservation violations; `generated/fleet_report.json` written.
-- `python -m unittest tests.test_facility -v`: 40 tests passed (schema/structural validation, routing
+- `python -m unittest tests.test_facility -v`: 43 tests passed (schema/structural validation, routing
   with speed limits and blocked lanes, exporter round-trip and VDA 5050 horizon rules, default-deny
   dispatch, queueing, idempotency, verification parking, comms-loss reconciliation, determinism,
-  reservation release).
+  reservation release, and backlog-independent order lookups).
 - `python -m unittest tests.test_fleet_api -v`: 29 tests passed against a real loopback HTTP server
   (intake, idempotent replay, 409 conflicts, validation errors, default-deny dispatch, reservation and
   queueing, ambiguous outcome and verification, comms-loss reconciliation, robot callbacks, state
@@ -306,6 +350,38 @@
 - `python tools/check_docs.py`, `python tools/check_config.py`, `python tools/check_interfaces.py`:
   unchanged and passing after the documentation and CI edits.
 
+## CI execution
+
+- **First recorded run.** The repository's Actions had produced no runs at all, although the
+  `checks-and-ros-build` workflow was present on `main` and repository Actions permissions reported
+  `enabled: true` with `allowed_actions: all`. The workflow only triggered on `push` to `main` and on
+  pull requests, so `workflow_dispatch` was added and run
+  [46259839917](https://github.com/panditbhavik15/warehouse-robotics/actions/runs/46259839917) was
+  dispatched on `8d178a7` (2026-11-29). All three jobs passed:
+  `static-and-unit-checks` in 31 s (documentation, config, interface, facility, fleet-simulation, order
+  API, benchmark smoke, URDF/launch/kinematics generation and the offline unit tests), and
+  `ros-jazzy-build-and-test` in 105 s in parallel, then `gazebo-harmonic-nav2-simulation` in 420 s
+  (`colcon build`, `tools/run_scenarios.py --runs 3`, 29,046-byte
+  `simulation-scenario-artifacts` uploaded). This is the first CI evidence behind the README's
+  *Compiled* and *Simulated* statements; it is still E1 simulation evidence and not a safety claim.
+- **Root cause of the silent `push` trigger (resolved).** This repository is a fork of
+  `valtoryn/warehouse-robotics`. GitHub does not run workflows in a forked repository until the fork's
+  workflow gate is activated (documented under *Workflows in forked repositories* in the events
+  reference); until then `push` and `pull_request` events create no run, while `workflow_dispatch` is
+  unaffected. The gate is not exposed by `GET /repos/{owner}/{repo}/actions/permissions`, which
+  reported `enabled: true` / `allowed_actions: all` the whole time, which is why the earlier
+  investigation did not find it.
+- **Fix applied.** `PUT /repos/panditbhavik15/warehouse-robotics/actions/permissions` with
+  `{"enabled": true, "allowed_actions": "all"}` (HTTP 204) — the same call the Actions-tab
+  *I understand my workflows, go ahead and enable them* banner makes — followed by
+  `PUT .../actions/workflows/432425640/enable`. Push-triggered CI has been verified twice since.
+- **Push-triggered run evidence.** Run
+  [46268711876](https://github.com/panditbhavik15/warehouse-robotics/actions/runs/46268711876) was
+  created by the `push` event on `3ce1e94` with no manual dispatch, and passed all three jobs:
+  `static-and-unit-checks` 30 s, `ros-jazzy-build-and-test` 117 s, `gazebo-harmonic-nav2-simulation`
+  378 s, 28,810-byte `simulation-scenario-artifacts`. The `workflow_dispatch` trigger is kept, so a
+  run can still be started by hand.
+
 ## Remaining work
 
 - **Owner Decision on Distro Pin:** Confirm choice between Option 1 (Jazzy Jalisco on Ubuntu 24.04 LTS, active baseline) and Option 2/3.
@@ -313,7 +389,8 @@
 - **Phase 4 remaining items:** Multi-robot Gazebo Harmonic bring-up (second AMR, per-robot namespaces and
   costmaps); ROS 2 node publishing `FacilityMap` and consuming orders; RMF/LIF export verification against
   upstream tooling; VDA 5050 v3 gateway transport and conformance (gate G-E); order API hardening
-  (auth, TLS, persistence, WMS contract validation); coordination throughput measurement under fleet load.
+  (auth, TLS, persistence, WMS contract validation); throughput characterisation beyond one host and one
+  closed-loop scenario (section 8 of the facility layer document).
 
 ## Exact next action
 

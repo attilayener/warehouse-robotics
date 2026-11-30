@@ -49,8 +49,16 @@ class FleetSimulator:
     # ---- bookkeeping ---------------------------------------------------
     def _sync_movers(self) -> None:
         for robot_id, route in self.coordinator.routes.items():
-            if robot_id in self.movers:
+            existing = self.movers.get(robot_id)
+            if (
+                existing is not None
+                and not existing.finished
+                and existing.node_ids == route
+            ):
                 continue
+            # A robot may take a second mission in the same simulation, and that
+            # mission can have exactly the same route as the first (same pickup
+            # and dropoff). A finished mover is always replaced, never reused.
             self.movers[robot_id] = Mover(
                 robot_id=robot_id,
                 node_ids=route,

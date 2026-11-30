@@ -432,15 +432,31 @@ class RosWarehouseNavigationTests(unittest.TestCase):
         self.assertIsNotNone(self.latest_scan, "No LaserScan received on /scan")
         self.assertEqual(self.latest_local_costmap.header.frame_id, "odom")
 
-        # Spin to allow costmap obstacle layer to incorporate laser scans
-        for _ in range(15):
+        # Spin to allow costmap obstacle layer to incorporate laser scans.
+        # Costmap updates are asynchronous and can lag behind the first scan,
+        # so poll until obstacle/inflation costs appear (or a generous timeout).
+        has_obstacles = False
+        deadline = time.time() + 20.0
+        while time.time() < deadline:
             rclpy.spin_once(self.node, timeout_sec=0.1)
+            if self.latest_local_costmap is not None:
+                local_costs = list(self.latest_local_costmap.data)
+                if any(c > 0 for c in local_costs):
+                    has_obstacles = True
+                    break
+            if (not has_obstacles) and self.latest_global_costmap is not None:
+                global_costs = list(self.latest_global_costmap.data)
+                if any(c > 0 for c in global_costs):
+                    has_obstacles = True
+                    break
 
         # Check local costmap for marked obstacles
-        local_costs = list(self.latest_local_costmap.data)
-        has_obstacles = any(c > 0 for c in local_costs)
+        if not has_obstacles and self.latest_local_costmap is not None:
+            local_costs = list(self.latest_local_costmap.data)
+            has_obstacles = any(c > 0 for c in local_costs)
         if not has_obstacles and self.latest_global_costmap is not None:
-            has_obstacles = any(c > 0 for c in self.latest_global_costmap.data)
+            global_costs = list(self.latest_global_costmap.data)
+            has_obstacles = any(c > 0 for c in global_costs)
         self.assertTrue(has_obstacles, "Costmaps contain zero obstacle or inflation costs")
 
         # Verify laser scan valid reflection points exist

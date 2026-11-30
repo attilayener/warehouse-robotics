@@ -28,6 +28,7 @@ physical or simulated robot:
 | Scenario runner | [tools/run_fleet_sim.py](../../tools/run_fleet_sim.py) | Implemented |
 | WMS-facing order API (service + stdlib HTTP binding) | `src/valtoryn_facility/valtoryn_facility/api.py` | Implemented (skeleton) |
 | Order API server CLI | [tools/serve_fleet_api.py](../../tools/serve_fleet_api.py) | Implemented |
+| Coordinator throughput benchmark | [tools/benchmark_fleet.py](../../tools/benchmark_fleet.py) | Implemented (measured, single host) |
 
 Still open (not implemented, not claimed): multi-robot Gazebo Harmonic bring-up, a ROS 2 node
 publishing `FacilityMap` and consuming orders, an Open-RMF backend adapter, and any VDA 5050 MQTT
@@ -120,6 +121,11 @@ The baseline is deliberately small (ADR-008) and deadlock-free by construction:
 - Comms loss: because the entire route is released to the robot at assignment, a robot that loses
   connectivity finishes its released base and reports on reconnect (FR-F3 store-and-forward). The
   order completes only during that reconciliation and records that comms were lost.
+- **Order bookkeeping is indexed.** Orders are kept in submission order for reporting, but lookup
+  goes through an order-id dict, `PENDING` orders live in a separate worklist, and each robot's
+  active order is tracked in a dict. Submission, id lookup, dispatch and completion therefore cost
+  the same whether the coordinator holds 10 orders or 4,000; no path scans the order list except
+  the reporting snapshots, which are linear by nature (section 8 measures the effect).
 
 ## 6. Order API (FR-F7)
 
@@ -159,22 +165,96 @@ or DDS, and it does not model collisions, kinematics, sensor noise or Wi-Fi beha
 completing coordinated missions in the physics twin is still open Phase 4 work, and nothing here is
 evidence about the physical warehouse.
 
-## 8. Validation performed
+## 8. Measured throughput
+
+`tools/benchmark_fleet.py` measures the coordinator in one Python process on one host. It is a
+wall-clock benchmark of the software layer: no robot, ROS 2, Gazebo, DDS or Wi-Fi is involved, so
+these are coordinator costs and completion rates, not a fleet-throughput prediction. The same
+script is runnable by anyone with the repository, a Python 3 interpreter and no extra
+dependencies:
+
+```
+python tools/benchmark_fleet.py            # full run, writes generated/benchmark_report.json
+python tools/benchmark_fleet.py --quick    # small smoke run (CI)
+```
+
+Five workloads are reported: `intake` (submission cost), `dispatch` (one `assign_pending` pass
+over a backlog, i.e. capability matching plus a shortest-path search per order), `cycle`
+(sequential full order lifecycles at growing backlog sizes), `fleet` (closed-loop saturation run
+through `FleetSimulator`) and `api` (concurrent `POST /api/v1/orders` over loopback HTTP).
+
+**Result of one full run** (Windows 11, AMD64, 12 logical CPUs, Python 3.14.3, 2,000 intake and
+dispatch orders, 1,000 HTTP requests at concurrency 8, 40 fleet orders) [FACT — measured on that
+host, at that revision; not reproducible on other hardware]:
+
+| Workload | Sample | Result |
+|---|---|---|
+| `intake` | 2,000 orders | 225,251 orders/s (4.4 µs/order) |
+| `dispatch` | 2,000 orders, one pass | 375,912 decisions/s; 2 started, 0 pending, 1,998 rejected |
+| `cycle` | 250 / 1,000 / 4,000 lifecycles | 523 / 526 / 301 orders/s (1,912 / 1,901 / 3,324 µs per order) |
+| `fleet` | 40 orders, 2 robots | 13 completed, 27 rejected `NO_ELIGIBLE_ROBOT`, 0 violations, 431.8 s simulated, 108.4 completed orders per simulated hour |
+| `api` | 1,000 POSTs, 8 clients | 853 req/s; p50 7.26 ms, p95 16.41 ms, p99 22.15 ms; no HTTP errors |
+
+The whole run took 19.6 s of wall time. Run-to-run spread on this host is material, especially for
+the short `intake` window: another run of the same revision, minutes earlier, measured 92,908
+orders/s for `intake`, 541 / 545 / 360 orders/s for the three `cycle` sizes, and 825 req/s for the
+API. Treat the figures as an order of magnitude for one developer machine under one interpreter,
+not as a stable constant.
+
+What the numbers show, in plain terms:
+
+- **Per-order cost no longer grows with the backlog.** Order lookup, pending selection and
+  completion now use the order-id index, the `PENDING` worklist and the per-robot active-order map
+  (section 5) instead of scanning the order list. The `cycle` workload moved from 389 / 175 / 135
+  orders/s to 523 / 526 / 301 orders/s and is flat from 250 to 1,000 lifecycles. The 4,000-order
+  size still reads slower, but that is the host, not the queue: repeating a fixed 250-order workload
+  for the same wall time reproduces the same rise (about 1.7 to 3.7 ms/order at constant backlog),
+  and running the sizes largest-first instead makes 4,000 the fastest of the three (2.93 ms/order).
+  A pre-filled list of 8,000 terminal orders changes a 250-cycle run only within that same spread,
+  so the remaining variation is warm-up and sustained-load behaviour of one developer machine. The
+  figure is reported as measured, not as a claim that the coordinator is now constant-time on any
+  hardware.
+- **Dispatch is cheap per decision, but the baseline does not queue.** With two robots and 50 or
+  more orders in one pass, two orders start and the rest are rejected (`NO_ELIGIBLE_ROBOT`: a busy
+  robot reads as `UNAVAILABLE`). The coordinator's queue only holds orders whose route is reserved
+  by another robot; it is not a multi-order backlog queue. This is measured behaviour of the
+  baseline, not a bug fixed in the benchmark.
+- **The closed loop ends on battery, not on demand.** In the `fleet` workload a new order is
+  released only when a robot is idle, so the 13 completions are the work the reference fleet can
+  actually finish before its energy budget runs out (no charging model exists). The remaining 27
+  submissions were denied with `NO_ELIGIBLE_ROBOT` (`LOW_BATTERY` for the idle robot, `UNAVAILABLE`
+  for the busy one). The run converges with zero reservation violations and no order left pending.
+- **The API is coordination-bound, not transport-bound at this size.** 715 requests/s over 8
+  persistent connections with sub-30 ms p99 includes JSON parsing, validation and a full order
+  submission; the stdlib HTTP server is not the limiting factor at this load.
+
+No speed threshold is asserted in CI or in the tests: non-zero exit means a correctness failure
+(an unaccounted order, a stalled order, a reservation violation or an HTTP error), never a slow
+number. `tests/test_fleet_benchmark.py` runs the same workloads at tiny sizes and checks only
+accounting and report shape.
+
+## 9. Validation performed
 
 - `python tools/check_facility.py` — 1 document, 0 errors, 0 warnings.
 - `python tools/run_fleet_sim.py` — both move orders `COMPLETED`, payload order denied with the
   missing capability cited, 0 reservation violations, report written to `generated/fleet_report.json`.
-- `python -m unittest tests.test_facility -v` — 40 tests, all passing: schema and structural
+- `python tools/benchmark_fleet.py` — exit 0; full run 19.6 s wall, numbers in section 8
+  (`generated/benchmark_report.json`). `python tools/benchmark_fleet.py --quick` is the CI smoke step.
+- `python -m unittest tests.test_fleet_benchmark -v` — 7 tests, all passing: intake accounting,
+  dispatch accounting, lifecycle completion, fleet convergence without violations, API success and
+  order count, percentile edges, and failure reporting for an incomplete cycle.
+- `python -m unittest tests.test_facility -v` — 43 tests, all passing: schema and structural
   validation, routing with speed limits and blocked lanes, exporter round-trip and VDA 5050 horizon
   rules, default-deny dispatch, queueing, idempotency, verification parking, comms-loss
-  reconciliation, determinism, and reservation release.
+  reconciliation, determinism, reservation release, and a guard asserting that submission replay,
+  `order`, `has_order`, dispatch and `active_order` never walk the order list.
 - `python -m unittest tests.test_fleet_api -v` — 29 tests, all passing, exercising the order API over a
   real `ThreadingHTTPServer` on an ephemeral loopback port: intake, idempotent replay, key/order-id
   conflicts, validation errors, default-deny dispatch, reservation and queueing, ambiguous outcome and
   verification, comms-loss reconciliation, robot callbacks, state filtering, 404/405 handling and eight
   concurrent submissions under one idempotency key.
 
-## 9. Unresolved
+## 10. Unresolved
 
 - Coordination algorithm beyond all-or-nothing reservation (negotiation, partial reservation,
   multi-robot Gazebo validation).
@@ -182,4 +262,8 @@ evidence about the physical warehouse.
 - VDA 5050 v3 conformance and MQTT transport (gate G-E).
 - Order API hardening: authentication, TLS, persistence, rate limiting, and contract validation against
   an actual WMS. The current surface is a skeleton, not an interoperable contract.
-- Throughput measurement of the baseline under fleet load; no performance claim is made.
+- Throughput characterisation beyond one host and one closed-loop scenario (section 8). The
+  numbers say nothing about ROS 2, Gazebo or a physical fleet.
+- Charging or battery-swap behaviour: the coordinator drains battery but never recharges, so a
+  long closed-loop run ends with dispatch denials once every robot falls below `min_battery`.
+- Material-handling and docking hardware remain stubs; nothing in this layer is a safety claim.

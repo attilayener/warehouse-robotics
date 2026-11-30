@@ -119,10 +119,10 @@ class OrderService:
         return float(value)
 
     def _order(self, order_id: str) -> Order:
-        for order in self.coordinator.orders:
-            if order.order_id == order_id:
-                return order
-        raise ApiError(404, ORDER_NOT_FOUND, f"unknown order {order_id!r}")
+        try:
+            return self.coordinator.order(order_id)
+        except KeyError:
+            raise ApiError(404, ORDER_NOT_FOUND, f"unknown order {order_id!r}") from None
 
     def _robot(self, robot_id: str) -> RobotState:
         robot = self.coordinator.robots.get(robot_id)
@@ -131,11 +131,10 @@ class OrderService:
         return robot
 
     def _next_order_id(self) -> str:
-        existing = {order.order_id for order in self.coordinator.orders}
         while True:
             self._order_seq += 1
             candidate = f"{self._order_prefix}-{self._order_seq:04d}"
-            if candidate not in existing:
+            if not self.coordinator.has_order(candidate):
                 return candidate
 
     @staticmethod
