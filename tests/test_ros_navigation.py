@@ -435,6 +435,8 @@ class RosWarehouseNavigationTests(unittest.TestCase):
         # Spin to allow costmap obstacle layer to incorporate laser scans.
         # Costmap updates are asynchronous and can lag behind the first scan,
         # so poll until obstacle/inflation costs appear (or a generous timeout).
+        # Only the local costmap counts here: this test checks that /scan marks
+        # obstacles near the robot, not that the global map knows the layout.
         has_obstacles = False
         deadline = time.time() + 20.0
         while time.time() < deadline:
@@ -444,20 +446,8 @@ class RosWarehouseNavigationTests(unittest.TestCase):
                 if any(c > 0 for c in local_costs):
                     has_obstacles = True
                     break
-            if (not has_obstacles) and self.latest_global_costmap is not None:
-                global_costs = list(self.latest_global_costmap.data)
-                if any(c > 0 for c in global_costs):
-                    has_obstacles = True
-                    break
 
-        # Check local costmap for marked obstacles
-        if not has_obstacles and self.latest_local_costmap is not None:
-            local_costs = list(self.latest_local_costmap.data)
-            has_obstacles = any(c > 0 for c in local_costs)
-        if not has_obstacles and self.latest_global_costmap is not None:
-            global_costs = list(self.latest_global_costmap.data)
-            has_obstacles = any(c > 0 for c in global_costs)
-        self.assertTrue(has_obstacles, "Costmaps contain zero obstacle or inflation costs")
+        self.assertTrue(has_obstacles, "Local costmap contains zero obstacle or inflation costs")
 
         # Verify laser scan valid reflection points exist
         valid_ranges = [r for r in self.latest_scan.ranges if self.latest_scan.range_min <= r <= self.latest_scan.range_max]
@@ -572,23 +562,53 @@ class RosWarehouseNavigationTests(unittest.TestCase):
         )
 
         # Verify LiDAR observations and local costmap
-        self.assertIsNotNone(self.latest_scan, "No LaserScan available for dynamic obstacle detection")
-        mid_idx = len(self.latest_scan.ranges) // 2
-        fwd_ranges = [
-            r for r in self.latest_scan.ranges[max(0, mid_idx - 50):min(len(self.latest_scan.ranges), mid_idx + 50)]
-            if not math.isinf(r) and not math.isnan(r) and 0.1 <= r <= 10.0
-        ]
-        self.assertGreater(len(fwd_ranges), 3, "LiDAR did not observe obstacle in forward detection corridor")
+        scan = self.latest_scan
+        fwd_ranges = []
+        if scan is not None:
+            mid_idx = len(scan.ranges) // 2
+            fwd_ranges = [
+                r for r in scan.ranges[max(0, mid_idx - 50):min(len(scan.ranges), mid_idx + 50)]
+                if not math.isinf(r) and not math.isnan(r) and 0.1 <= r <= 10.0
+            ]
+        scan_ok = scan is not None and len(fwd_ranges) > 3
 
-        self.assertIsNotNone(self.latest_local_costmap, "No local costmap received")
-        costs = list(self.latest_local_costmap.data)
-        has_costs = any(c > 0 for c in costs)
-        self.assertTrue(has_costs, "Local costmap contains zero cost cells around observed obstacle")
+        # Costmap updates are asynchronous and can lag behind the obstacle motion,
+        # so poll until obstacle/inflation costs appear (or a generous timeout).
+        # Only the local costmap counts here: this scenario checks that the moving
+        # obstacle is seen near the robot, not that the global map knows the layout.
+        has_costs = False
+        deadline = time.time() + 20.0
+        while time.time() < deadline:
+            rclpy.spin_once(self.node, timeout_sec=0.1)
+            if self.latest_local_costmap is not None:
+                costs = list(self.latest_local_costmap.data)
+                if any(c > 0 for c in costs):
+                    has_costs = True
+                    break
 
+        costmap_present = self.latest_local_costmap is not None
+
+        # Record the measured outcome before asserting so a failing run reports
+        # FAILED instead of a blanket pass.
+        passed = scan_ok and costmap_present and has_costs
+        if passed:
+            reason = "SUCCEEDED"
+        elif not scan_ok:
+            reason = "NO_LIDAR_OBSTACLE_RETURNS"
+        elif not costmap_present:
+            reason = "NO_LOCAL_COSTMAP"
+        else:
+            reason = "ZERO_COSTMAP_COSTS"
         self._record_metric(
             "scenario_4_dynamic_obstacle", "Dynamic Obstacle Detection",
-            [6.0, 0.0, 0.0], "PASSED", time.time() - start, 0.0, 0.0, "SUCCEEDED"
+            [6.0, 0.0, 0.0], "PASSED" if passed else "FAILED",
+            time.time() - start, None, None, reason
         )
+
+        self.assertIsNotNone(scan, "No LaserScan available for dynamic obstacle detection")
+        self.assertGreater(len(fwd_ranges), 3, "LiDAR did not observe obstacle in forward detection corridor")
+        self.assertIsNotNone(self.latest_local_costmap, "No local costmap received")
+        self.assertTrue(has_costs, "Local costmap contains zero cost cells around observed obstacle")
 
     def test_09_scenario_5_multi_waypoint_mission_dispatch(self):
         """Scenario 5: Complete multi-waypoint transit via BehaviorTree task executor."""
