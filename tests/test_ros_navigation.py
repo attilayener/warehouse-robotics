@@ -600,12 +600,6 @@ class RosWarehouseNavigationTests(unittest.TestCase):
                     break
 
         costmap_present = self.latest_local_costmap is not None
-        if not has_costs and costmap_present:
-            costs = list(self.latest_local_costmap.data)
-            has_costs = any(c > 0 for c in costs)
-        if not has_costs and self.latest_global_costmap is not None:
-            global_costs = list(self.latest_global_costmap.data)
-            has_costs = any(c > 0 for c in global_costs)
 
         # Record the measured outcome before asserting so a failing run reports
         # FAILED instead of a blanket pass.
@@ -621,7 +615,7 @@ class RosWarehouseNavigationTests(unittest.TestCase):
         self._record_metric(
             "scenario_4_dynamic_obstacle", "Dynamic Obstacle Detection",
             [6.0, 0.0, 0.0], "PASSED" if passed else "FAILED",
-            time.time() - start, 0.0, 0.0, reason
+            time.time() - start, None, None, reason
         )
 
         self.assertIsNotNone(scan, "No LaserScan available for dynamic obstacle detection")
