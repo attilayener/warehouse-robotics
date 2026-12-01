@@ -1,7 +1,49 @@
 # Work progress — Phase 1 decision gates & Phase 2 implementation
 
 > Persistent checkpoint for multi-session work. Update after each completed milestone.
-> Last updated: 2026-11-29.
+> Last updated: 2026-12-02.
+
+## QA audit of pulled fleet/facility layer (2026-12-02)
+
+Audited the 22 upstream commits (facility model, exporters, coordinator, dispatch,
+order API, fleet sim, benchmark, ROS bringup/Nav2/task-BT packages, scenario runner)
+after pulling `8221a27`.
+
+**Defects found and fixed (commit `7343133`):**
+- `dispatch.select_robot` routed over the lane graph ignoring live reservations, so
+  a queued order retried the same shortest path forever even when a detour existed.
+  Now accepts `blocked_nodes`/`blocked_edges` (fed from coordinator reservation maps),
+  routes around them, and returns a *retryable* `NO_ELIGIBLE_ROBOT` rejection when a
+  free route exists but all routes are reserved — the order stays `PENDING` instead
+  of being permanently `REJECTED` or starving. Saturation semantics (unavailable /
+  low-battery → reject) deliberately preserved per `test_fleet_benchmark` contract.
+- `coordinator.report_outcome` FAILED path leaked `routes`/`route_edges`/
+  `route_index`/`_offline_completions`, leaving stale route state that the position
+  callback API would still accept. Now cleaned symmetrically with the
+  NEEDS_VERIFICATION path.
+- Regression tests added in `tests/test_facility.py` (detour routing, retryable
+  rejection, permanent rejection on unavailable robot, FAILED-state cleanup).
+
+**Reviewed, no defect:** `facility_model.py` (validation, Dijkstra, zones),
+`exporters.py` (GeoJSON/RMF/LIF/VDA shapes honestly labelled non-conformant),
+`api.py` (thread-safe service, idempotency, error contract, 202 reconciliation),
+`sim.py` (reservation-violation detector consistent with release indexing),
+`lifecycle_supervisor.py` (real ChangeState/GetState transport, reverse-order
+shutdown, fault cascading), `run_scenarios.py` (strict no-false-positive parsing),
+`serve_fleet_api.py`, `task_executor_node.cpp` / `nav2_client_node.cpp` (fail-closed
+stubs, exit code 3 on mission failure, all Nav2 result codes handled).
+
+**Verified live:** `serve_fleet_api.py --self-check` → 200 ok;
+`run_fleet_sim.py` → 2 orders COMPLETED, 1 correctly denied `NO_ELIGIBLE_ROBOT`,
+0 violations; `unittest discover` → 163 tests OK (25 ROS-skipped); all four
+`check_*` tools clean.
+
+**Noted, not changed:** `maps/`+`worlds/` duplicated under `src/valtoryn_bringup/`
+(verified byte-identical install copies — drift risk only);
+`valtoryn_diff_drive` uses C++17 while TD-13 proposes C++20 for core (upstream
+choice, harmless); `export_state_interfaces` old-style API is correct for the
+pinned Jazzy baseline but will need migration for Lyrical (already documented in
+DECISION_GATES G-D).
 
 ## Completed work
 
