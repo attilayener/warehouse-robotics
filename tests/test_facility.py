@@ -462,6 +462,53 @@ class DispatchTests(unittest.TestCase):
         result = select_robot(order, {"amr_01": robot("amr_01", "pick_1")}, self.facility)
         self.assertEqual(result.reason, "INVALID_ORDER")
 
+    def test_reserved_nodes_force_detour_or_retryable_rejection(self):
+        # The north aisle and west_n are reserved; the robot at west_s must
+        # route pick-up -> drop-off around them via the south/central aisles.
+        order = move_order("o1", "pick_1", "drop_1")
+        blocked = {
+            "west_n", "aisle_w_n", "aisle_n_mid", "aisle_e_n", "east_n",
+            "charge_west",
+        }
+        result = select_robot(
+            order,
+            {"amr_01": robot("amr_01", "west_s")},
+            self.facility,
+            blocked_nodes=blocked,
+        )
+        # pick_1 is only reachable through west_n/charge_west, both reserved:
+        # a free route exists, so the denial is transient, not permanent.
+        self.assertEqual(result.reason, "NO_ELIGIBLE_ROBOT")
+        self.assertTrue(result.retryable)
+
+    def test_detour_around_reserved_nodes_is_used(self):
+        order = move_order("o1", "aisle_w_s", "drop_1")
+        blocked = {"west_c", "west_n", "aisle_w_n", "aisle_n_mid", "aisle_e_n"}
+        result = select_robot(
+            order,
+            {"amr_01": robot("amr_01", "west_s")},
+            self.facility,
+            blocked_nodes=blocked,
+        )
+        self.assertEqual(result.robot_id, "amr_01")
+        self.assertFalse(
+            set(result.node_ids) & blocked,
+            f"route went through reserved nodes: {result.node_ids}",
+        )
+
+    def test_unavailable_robot_produces_permanent_rejection(self):
+        # Saturation is a documented baseline behaviour (bench_dispatch): an
+        # order denied because every robot is busy is REJECTED, not queued.
+        # Only lane-reservation denials are retryable.
+        order = move_order("o1", "pick_1", "drop_1")
+        result = select_robot(
+            order,
+            {"amr_01": robot("amr_01", "pick_1", available=False)},
+            self.facility,
+        )
+        self.assertEqual(result.reason, "NO_ELIGIBLE_ROBOT")
+        self.assertFalse(result.retryable)
+
 
 class CoordinatorTests(unittest.TestCase):
     def setUp(self):
@@ -570,6 +617,25 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(order.state, OrderState.COMPLETED)
         self.assertEqual(coordinator.node_owner, {})
         self.assertEqual(coordinator.edge_owner, {})
+
+    def test_failed_outcome_releases_all_route_state(self):
+        coordinator = FleetCoordinator(
+            self.facility, {"amr_01": robot("amr_01", "pick_1")}
+        )
+        order = coordinator.submit(move_order("o1", "pick_1", "drop_1"))
+        coordinator.assign_pending()
+        self.assertIn("amr_01", coordinator.routes)
+
+        coordinator.report_outcome("o1", False, t=1.0)
+
+        self.assertEqual(order.state, OrderState.FAILED)
+        self.assertTrue(coordinator.robots["amr_01"].available)
+        self.assertEqual(coordinator.node_owner, {})
+        self.assertEqual(coordinator.edge_owner, {})
+        self.assertNotIn("amr_01", coordinator.routes)
+        self.assertNotIn("amr_01", coordinator.route_edges)
+        self.assertNotIn("amr_01", coordinator.route_index)
+        self.assertNotIn("amr_01", coordinator._active)
 
     def test_ambiguous_outcome_needs_verification(self):
         coordinator = FleetCoordinator(

@@ -172,9 +172,23 @@ class FleetCoordinator:
         pending.sort(key=lambda o: (-o.request.priority, o.created_at, o.order_id))
         for order in pending:
             assignment = select_robot(
-                order.request, self.robots, self.facility, self.min_battery
+                order.request,
+                self.robots,
+                self.facility,
+                self.min_battery,
+                blocked_nodes=self.node_owner,
+                blocked_edges=self.edge_owner,
             )
             if isinstance(assignment, Rejection):
+                if assignment.retryable:
+                    # Transient denial (busy robot, low battery, lanes reserved
+                    # by another robot): keep the order queued for the next
+                    # dispatch pass instead of rejecting it permanently.
+                    order.queue_detail = assignment.detail
+                    order.history.append(
+                        f"t={t:.2f} queued: {assignment.detail}"
+                    )
+                    continue
                 order.state = OrderState.REJECTED
                 order.rejection_reason = assignment.reason
                 order.rejection_detail = assignment.detail
@@ -342,6 +356,7 @@ class FleetCoordinator:
                 self.routes.pop(order.robot_id, None)
                 self.route_edges.pop(order.robot_id, None)
                 self.route_index.pop(order.robot_id, None)
+                self._offline_completions.pop(order.robot_id, None)
             self._log(t, f"{order_id} needs verification")
             return order
         if confirmed:
@@ -357,6 +372,10 @@ class FleetCoordinator:
             self._release(order.robot_id)
             self.robots[order.robot_id].available = True
             self._active.pop(order.robot_id, None)
+            self.routes.pop(order.robot_id, None)
+            self.route_edges.pop(order.robot_id, None)
+            self.route_index.pop(order.robot_id, None)
+            self._offline_completions.pop(order.robot_id, None)
         self._log(t, f"{order_id} failed")
         return order
 
