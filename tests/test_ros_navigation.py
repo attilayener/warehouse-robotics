@@ -247,7 +247,10 @@ class RosWarehouseNavigationTests(unittest.TestCase):
     def _get_robot_pose_map(self) -> tuple[float, float, float] | None:
         """Lookup robot pose (x, y, yaw) in 'map' coordinate frame."""
         if self.tf_buffer is not None:
-            for _ in range(10):
+            # TF buffers fill asynchronously; poll the lookup until it resolves
+            # (or a short timeout) before falling back to the AMCL pose.
+            deadline = time.time() + 5.0
+            while time.time() < deadline:
                 rclpy.spin_once(self.node, timeout_sec=0.05)
                 try:
                     t = self.tf_buffer.lookup_transform("map", "base_link", rclpy.time.Time())
@@ -470,8 +473,11 @@ class RosWarehouseNavigationTests(unittest.TestCase):
         self.assertTrue(has_base_laser, "Missing transform: base_link -> laser_link from robot_state_publisher")
 
         if self.tf_buffer is not None:
+            # TF buffers fill asynchronously; poll the lookup until the chain is
+            # resolvable (or a generous timeout) instead of assuming a spin count.
             can_tf = False
-            for _ in range(30):
+            deadline = time.time() + 15.0
+            while time.time() < deadline:
                 rclpy.spin_once(self.node, timeout_sec=0.1)
                 try:
                     if self.tf_buffer.can_transform("map", "laser_link", rclpy.time.Time()):
