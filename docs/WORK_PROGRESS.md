@@ -40,6 +40,16 @@ RMF/LIF export verification vs upstream tools, VDA 5050 transport/conformance
 (G-E), API auth/TLS/rate-limit/WMS contract, charger contention fidelity,
 throughput beyond one host.
 
+**Architecture note discovered (2026-12-02):** `sim_bringup.launch.py` does NOT
+launch `ros2_control_node`; `gz_ros2_control`'s Gazebo system plugin loads
+`controller_manager` *inside* the gz-sim process (verified in CI artifact
+`warehouse_sim.log`: `[gazebo-1] [gz_ros_control]: Loading controller_manager`).
+This is why `controllers_file` is a dead launch arg and why `gen_launch.py`'s
+standalone `ros2_control_node` is only used by the mock spike path. Relevant
+for multi-robot bring-up: each spawned robot needs its own gz_ros2_control
+instance/namespace plus a full namespaced Nav2 stack (AMCL, costmaps, TF
+prefix) — the known-hard part of the remaining Phase 4 item.
+
 ## QA audit of pulled fleet/facility layer (2026-12-02)
 
 Audited the 22 upstream commits (facility model, exporters, coordinator, dispatch,
