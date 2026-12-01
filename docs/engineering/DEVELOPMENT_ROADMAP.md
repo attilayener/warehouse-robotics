@@ -81,10 +81,15 @@ lifecycle with `NEEDS_VERIFICATION`, two-robot coordination in a deterministic s
 (including simulated comms loss), a WMS-facing order API skeleton (stdlib HTTP service with
 idempotent intake, query, verification and robot gateway callbacks), and a coordinator throughput
 benchmark (`tools/benchmark_fleet.py`, five workloads, measured numbers recorded in
-`FACILITY_AND_FLEET_LAYER.md` section 8). Not yet done: multi-robot Gazebo Harmonic bring-up, ROS 2
+`FACILITY_AND_FLEET_LAYER.md` section 8), a charging model (idle low-battery robots reserve a
+route to a `charging_station` asset, dock and recharge via `coordinator.tick` until a hysteresis
+resume threshold; low-battery and charging-only denials are retryable when chargers exist), and
+restart-safe order state (`state_io.py` + `OrderService(state_path=...)` +
+`serve_fleet_api.py --state-file`). Not yet done: multi-robot Gazebo Harmonic bring-up, ROS 2
 node wiring, RMF/LIF export verification, VDA 5050 transport/conformance (gate G-E), order API
-hardening (auth, TLS, persistence, real-WMS contract), and throughput characterisation beyond one
-host and one closed-loop scenario.
+hardening (auth, TLS, rate limiting, replication, real-WMS contract), charger contention and
+battery-swap fidelity, and throughput characterisation beyond one host and one closed-loop
+scenario.
 
 See [FACILITY_AND_FLEET_LAYER.md](../architecture/FACILITY_AND_FLEET_LAYER.md).
 
@@ -92,9 +97,11 @@ See [FACILITY_AND_FLEET_LAYER.md](../architecture/FACILITY_AND_FLEET_LAYER.md).
 (released base completes); gateway passes spec-conformance checks; exports round-trip.
 **Acceptance status:** partially met — two simulated robots complete coordinated missions and an order
 survives simulated comms loss in the software coordination simulation; Nav2 GeoJSON exports round-trip;
-the order API contract is covered end to end over loopback HTTP; coordinator throughput under a closed
-loop is measured and published for one host. Gateway conformance (gate G-E) and multi-robot physics
-simulation are outstanding, so the phase is not closed.
+the order API contract is covered end to end over loopback HTTP and its state survives a service
+restart; the closed-loop fleet benchmark now completes all submitted orders (charging model) with
+zero reservation violations; coordinator throughput under a closed loop is measured and published
+for one host. Gateway conformance (gate G-E) and multi-robot physics simulation are outstanding,
+so the phase is not closed.
 **Prerequisites:** Phase 3; G-E.
 
 ## Phase 5 — Hardware bring-up (first physical robot)

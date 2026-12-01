@@ -126,6 +126,16 @@ The baseline is deliberately small (ADR-008) and deadlock-free by construction:
   active order is tracked in a dict. Submission, id lookup, dispatch and completion therefore cost
   the same whether the coordinator holds 10 orders or 4,000; no path scans the order list except
   the reporting snapshots, which are linear by nature (section 8 measures the effect).
+- **Charging is a first-class coordinator behaviour, not an order.** An idle robot whose battery
+  falls below `charge_threshold` (default 30%) is dispatched to the nearest reachable
+  `charging_station` asset under the same whole-route reservation rules as order work, docks on
+  arrival, and recharges via `coordinator.tick(dt)` until `charge_resume` (default 80%, hysteresis
+  so a robot does not oscillate). While it charges it counts as *recovering*: low-battery orders
+  queue instead of being permanently rejected when the facility has chargers, and denials caused
+  only by charging robots are retryable. A facility with no charging stations keeps the permanent
+  `LOW_BATTERY` rejection, and a robot at 0% is stranded rather than sent driving on nothing.
+  `tick` has no wall-clock assumption — the simulation calls it per step and a live gateway would
+  call it on its own schedule.
 
 ## 6. Order API (FR-F7)
 
@@ -146,11 +156,16 @@ HTTP error: the transport does not second-guess dispatch. Comms loss is visible 
 completion callback from an offline robot answers 202 `AWAITING_RECONCILIATION`, and the order only
 completes when the robot reports its link back.
 
-The service is a skeleton. There is no authentication, authorisation, TLS, persistence, rate limiting,
-clock synchronisation or WMS adapter, and the contract has not been exercised against a real WMS. State
-is single-process and in memory, so a restart loses every order. It changes none of the coordinator's
-rules: default-deny dispatch, whole-route reservation, idempotency and verification parking remain the
-authority, and the API only exposes them.
+The service is a skeleton. There is no authentication, authorisation, TLS, rate limiting,
+clock synchronisation or WMS adapter, and the contract has not been exercised against a real WMS.
+State is single-process; `state_io.py` adds an optional restart-safe persistence format —
+`OrderService(state_path=...)` writes the full coordinator state atomically on every mutating
+call and `serve_fleet_api.py --state-file` reloads it on start, preserving orders, idempotency
+keys, reservations, in-flight routes, charge tasks and robot state. It is a single JSON document,
+not a database: no replication, no concurrent writers, no schema migration beyond the version
+field. It changes none of the coordinator's rules: default-deny dispatch, whole-route
+reservation, idempotency and verification parking remain the authority, and the API only
+exposes them.
 
 ## 7. What the scenario runner verifies, and what it does not
 
@@ -183,23 +198,23 @@ over a backlog, i.e. capability matching plus a shortest-path search per order),
 (sequential full order lifecycles at growing backlog sizes), `fleet` (closed-loop saturation run
 through `FleetSimulator`) and `api` (concurrent `POST /api/v1/orders` over loopback HTTP).
 
-**Result of one full run** (Windows 11, AMD64, 12 logical CPUs, Python 3.14.3, 2,000 intake and
-dispatch orders, 1,000 HTTP requests at concurrency 8, 40 fleet orders) [FACT — measured on that
-host, at that revision; not reproducible on other hardware]:
+**Result of one full run** (Windows 11, AMD64, 12 logical CPUs, Python 3.13.5, 2,000 intake and
+dispatch orders, 1,000 HTTP requests at concurrency 8, 40 fleet orders, charging model enabled)
+[FACT — measured on that host, at that revision; not reproducible on other hardware]:
 
 | Workload | Sample | Result |
 |---|---|---|
-| `intake` | 2,000 orders | 225,251 orders/s (4.4 µs/order) |
-| `dispatch` | 2,000 orders, one pass | 375,912 decisions/s; 2 started, 0 pending, 1,998 rejected |
-| `cycle` | 250 / 1,000 / 4,000 lifecycles | 523 / 526 / 301 orders/s (1,912 / 1,901 / 3,324 µs per order) |
-| `fleet` | 40 orders, 2 robots | 13 completed, 27 rejected `NO_ELIGIBLE_ROBOT`, 0 violations, 431.8 s simulated, 108.4 completed orders per simulated hour |
-| `api` | 1,000 POSTs, 8 clients | 853 req/s; p50 7.26 ms, p95 16.41 ms, p99 22.15 ms; no HTTP errors |
+| `intake` | 2,000 orders | 255,594 orders/s (3.9 µs/order) |
+| `dispatch` | 2,000 orders, one pass | 196,257 decisions/s; 2 started, 0 pending, 1,998 rejected |
+| `cycle` | 250 / 1,000 / 4,000 lifecycles | 1,019 / 1,097 / 1,033 orders/s (~950 µs per order) |
+| `fleet` | 40 orders, 2 robots | **40 completed, 0 rejected**, 0 violations, 1,621.8 s simulated, 88.8 completed orders per simulated hour |
+| `api` | 1,000 POSTs, 8 clients | 1,535 req/s; p50 1.54 ms, p95 3.70 ms, p99 6.18 ms; no HTTP errors |
 
-The whole run took 19.6 s of wall time. Run-to-run spread on this host is material, especially for
-the short `intake` window: another run of the same revision, minutes earlier, measured 92,908
-orders/s for `intake`, 541 / 545 / 360 orders/s for the three `cycle` sizes, and 825 req/s for the
-API. Treat the figures as an order of magnitude for one developer machine under one interpreter,
-not as a stable constant.
+The whole run took 7.6 s of wall time. Run-to-run spread on this host is material, especially for
+the short `intake` window and the API latency percentiles: earlier runs of nearby revisions
+measured 92,908–225,251 orders/s for `intake`, 301–1,097 orders/s for `cycle`, and 825–1,535
+req/s for the API. Treat the figures as an order of magnitude for one developer machine under
+one interpreter, not as a stable constant.
 
 What the numbers show, in plain terms:
 
@@ -219,11 +234,12 @@ What the numbers show, in plain terms:
   robot reads as `UNAVAILABLE`). The coordinator's queue only holds orders whose route is reserved
   by another robot; it is not a multi-order backlog queue. This is measured behaviour of the
   baseline, not a bug fixed in the benchmark.
-- **The closed loop ends on battery, not on demand.** In the `fleet` workload a new order is
-  released only when a robot is idle, so the 13 completions are the work the reference fleet can
-  actually finish before its energy budget runs out (no charging model exists). The remaining 27
-  submissions were denied with `NO_ELIGIBLE_ROBOT` (`LOW_BATTERY` for the idle robot, `UNAVAILABLE`
-  for the busy one). The run converges with zero reservation violations and no order left pending.
+- **The closed loop now ends on demand, not on battery.** With the charging model, the `fleet`
+  workload completes all 40 submitted orders: robots that drop below the charge threshold dock at
+  `charge_west`, recharge to the resume threshold, and take further orders. Simulated time grows
+  (1,621.8 s vs 431.8 s before) because charging dwell is now simulated, and throughput per
+  simulated hour is lower (88.8 vs 108.4) for the same reason — the fleet does strictly more work.
+  The run converges with zero reservation violations and no order left pending.
 - **The API is coordination-bound, not transport-bound at this size.** 715 requests/s over 8
   persistent connections with sub-30 ms p99 includes JSON parsing, validation and a full order
   submission; the stdlib HTTP server is not the limiting factor at this load.
@@ -253,6 +269,14 @@ accounting and report shape.
   conflicts, validation errors, default-deny dispatch, reservation and queueing, ambiguous outcome and
   verification, comms-loss reconciliation, robot callbacks, state filtering, 404/405 handling and eight
   concurrent submissions under one idempotency key.
+- `python -m unittest tests.test_state_io -v` — 11 tests, all passing: state round-trip fidelity
+  (orders, reservations, routes, charge tasks, robot capabilities, tuning), in-flight order resumption
+  after restore, idempotent replay across restart, charge-task recovery, and rejection of foreign,
+  malformed or newer-version documents; plus service-level persistence on mutation and replay-key
+  rebuild.
+- Charging coverage lives in `tests/test_facility.py` (`ChargingTests`, 5 tests): retryable
+  low-battery queueing, permanent rejection without chargers, charge dispatch and reservation,
+  full dock→charge→resume→order cycle, and the stranded empty-battery case.
 
 ## 10. Unresolved
 
@@ -260,10 +284,12 @@ accounting and report shape.
   multi-robot Gazebo validation).
 - RMF graph and LIF export verification against upstream tooling.
 - VDA 5050 v3 conformance and MQTT transport (gate G-E).
-- Order API hardening: authentication, TLS, persistence, rate limiting, and contract validation against
-  an actual WMS. The current surface is a skeleton, not an interoperable contract.
+- Order API hardening: authentication, authorisation, TLS, rate limiting, replication and contract
+  validation against an actual WMS. The current surface — including its optional single-file state
+  persistence — is a skeleton, not an interoperable contract.
+- Charging fidelity: the model is a scalar battery fraction recharged at a fixed rate while docked;
+  it does not model charger contention, battery-swap, charge-curve nonlinearity, or what a robot
+  does when every charger is reserved (it waits, then stays low-battery-rejected).
 - Throughput characterisation beyond one host and one closed-loop scenario (section 8). The
   numbers say nothing about ROS 2, Gazebo or a physical fleet.
-- Charging or battery-swap behaviour: the coordinator drains battery but never recharges, so a
-  long closed-loop run ends with dispatch denials once every robot falls below `min_battery`.
 - Material-handling and docking hardware remain stubs; nothing in this layer is a safety claim.

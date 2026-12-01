@@ -3,6 +3,43 @@
 > Persistent checkpoint for multi-session work. Update after each completed milestone.
 > Last updated: 2026-12-02.
 
+## Phase 4 closure work — charging model + state persistence (2026-12-02)
+
+Two documented Phase 4 gaps closed with small commits, all pushed to `main`:
+
+- **Charging model** (`07b7249`): `FleetCoordinator` gained `charge_tasks`,
+  `maybe_send_to_charge`, `tick(dt)`, and hysteresis thresholds
+  (`charge_threshold` 0.30 / `charge_resume` 0.80 / `charge_rate` 0.01). Charging
+  robots reserve lanes like order work, dock on arrival, and count as
+  *recovering* in dispatch so low-battery orders queue instead of rejecting.
+  `select_robot` gained `low_battery_retryable` + `recovering` params;
+  facilities without chargers keep permanent `LOW_BATTERY` rejection; a 0%
+  robot is stranded, not sent driving. `FleetSimulator.step` ticks charging,
+  dispatches idle low robots, and counts charge tasks toward convergence.
+  Fixed a real `_sync_movers` bug: finished movers respawned on fully consumed
+  routes (docked chargers, orders awaiting verification) and walked backwards.
+  5 new `ChargingTests`; benchmark `fleet` workload went from 13/40 completed
+  (battery starvation) to **40/40, 0 rejections, 0 violations**.
+- **State persistence** (`47a978f`): new `state_io.py` — versioned atomic JSON
+  snapshot of orders (incl. in-flight routes/reservations/indices), reservation
+  maps, offline set, charge tasks, robot capabilities/battery and tuning.
+  `OrderService(state_path=...)` persists on every mutation;
+  `serve_fleet_api.py --state-file` restores on start; replay keys rebuilt from
+  coordinator so idempotent replay survives restart. 11 new tests in
+  `tests/test_state_io.py`.
+- **Docs** (`FACILITY_AND_FLEET_LAYER.md`, `DEVELOPMENT_ROADMAP.md`): charging
+  semantics, persistence contract and honest limits recorded; benchmark table
+  re-measured post-charging (Python 3.13.5 host); Phase 4 status updated.
+
+**Validation:** `check_docs.py` 0/0 · `check_config.py`/`check_facility.py` OK ·
+`unittest discover` **179 tests OK** (25 ROS-skipped) · `run_fleet_sim.py`
+converged, 0 violations · `benchmark_fleet.py` exit 0 · API self-check 200.
+
+**Remaining Phase 4 gaps:** multi-robot Gazebo bring-up, ROS 2 node wiring,
+RMF/LIF export verification vs upstream tools, VDA 5050 transport/conformance
+(G-E), API auth/TLS/rate-limit/WMS contract, charger contention fidelity,
+throughput beyond one host.
+
 ## QA audit of pulled fleet/facility layer (2026-12-02)
 
 Audited the 22 upstream commits (facility model, exporters, coordinator, dispatch,
