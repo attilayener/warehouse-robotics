@@ -58,6 +58,7 @@ from urllib.parse import parse_qs, urlparse
 from .coordinator import FleetCoordinator, Order, OrderState
 from .dispatch import OrderRequest, RobotState
 from .facility_model import FacilityMap
+from .state_io import save_state
 
 API_PREFIX = "/api/v1"
 API_VERSION = "v1"
@@ -87,8 +88,11 @@ class OrderService:
     """Order intake and execution service over one coordinator.
 
     Every public method is thread-safe: the HTTP server is threaded and the
-    coordinator is not. State lives in the process (the coordinator's
-    dictionaries); nothing is persisted.
+    coordinator is not. State lives in the coordinator's dictionaries;
+    when ``state_path`` is given, every mutating call also writes the full
+    coordinator state to that file atomically (see ``state_io``), so a
+    restart preserves orders, idempotency keys, reservations and charge
+    tasks. Without it the service is in-memory only.
     """
 
     def __init__(
@@ -97,14 +101,25 @@ class OrderService:
         coordinator: FleetCoordinator,
         clock: Callable[[], float] | None = None,
         order_prefix: str = "ord",
+        state_path: str | None = None,
     ) -> None:
         self.facility = facility
         self.coordinator = coordinator
         self._clock = clock or time.monotonic
         self._order_prefix = order_prefix
+        self._state_path = state_path
         self._lock = threading.RLock()
         self._order_seq = 0
-        self._keys: dict[str, str] = {}
+        # Rebuild the key index from the coordinator so a service restored
+        # from a state file still recognises idempotent replays.
+        self._keys: dict[str, str] = {
+            order.idempotency_key: order.order_id
+            for order in coordinator.orders
+        }
+
+    def _persist(self) -> None:
+        if self._state_path is not None:
+            save_state(self.coordinator, self._state_path)
 
     # ---- helpers ------------------------------------------------------
     def now(self) -> float:
@@ -180,6 +195,12 @@ class OrderService:
             "available": robot.available,
             "battery": round(robot.battery, 4),
             "offline": robot.robot_id in self.coordinator.offline,
+            "charging": robot.robot_id in self.coordinator.charge_tasks,
+            "charge_docked": (
+                self.coordinator.charge_tasks[robot.robot_id].docked
+                if robot.robot_id in self.coordinator.charge_tasks
+                else False
+            ),
             "capabilities": [
                 {
                     "name": capability.name,
@@ -311,6 +332,7 @@ class OrderService:
                 raise ApiError(409, "ORDER_CONFLICT", str(exc)) from exc
             if created:
                 self._keys[key] = order.order_id
+            self._persist()
             return order.snapshot(), created
 
     def dispatch(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -318,6 +340,7 @@ class OrderService:
         with self._lock:
             t = self._time(body)
             started = self.coordinator.assign_pending(t)
+            self._persist()
             return {
                 "started": [order.snapshot() for order in started],
                 "pending": len(self.coordinator.pending_orders()),
@@ -346,6 +369,7 @@ class OrderService:
                 )
             except ValueError as exc:
                 raise ApiError(409, "INVALID_ORDER_STATE", str(exc)) from exc
+            self._persist()
             return order.snapshot()
 
     def resolve_verification(
@@ -375,6 +399,7 @@ class OrderService:
                 )
             except ValueError as exc:
                 raise ApiError(409, "INVALID_ORDER_STATE", str(exc)) from exc
+            self._persist()
             return resolved.snapshot()
 
     # ---- robot execution callbacks -------------------------------------
@@ -394,6 +419,7 @@ class OrderService:
                 self.coordinator.advance_to(robot_id, node_id, self._time(body))
             except (KeyError, ValueError) as exc:
                 raise ApiError(409, "INVALID_PROGRESS", str(exc)) from exc
+            self._persist()
             return self._robot_view(robot)
 
     def robot_completed(self, robot_id: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -406,6 +432,7 @@ class OrderService:
                     f"robot {robot_id!r} has no order in progress",
                 )
             order = self.coordinator.complete_route(robot_id, self._time(body))
+            self._persist()
             if order is None:
                 # The released base completed while the robot is offline; the
                 # order stays open until the robot reconnects (FR-F3).
@@ -430,6 +457,7 @@ class OrderService:
             else:
                 self.coordinator.go_offline(robot_id, t)
                 order = self.coordinator.active_order(robot_id)
+            self._persist()
             return {
                 "robot": self._robot_view(robot),
                 "order": None if order is None else order.snapshot(),

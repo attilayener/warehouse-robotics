@@ -51,6 +51,7 @@ from valtoryn_facility.api import (  # noqa: E402
 )
 from valtoryn_facility.coordinator import FleetCoordinator  # noqa: E402
 from valtoryn_facility.facility_model import load_facility  # noqa: E402
+from valtoryn_facility.state_io import load_state  # noqa: E402
 
 from run_fleet_sim import build_fleet  # noqa: E402
 
@@ -60,6 +61,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1", help="bind address (default loopback)")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--facility", type=Path, default=None, help="facility document to serve")
+    parser.add_argument(
+        "--state-file",
+        type=Path,
+        default=None,
+        help="persist coordinator state to this JSON file and reload it on start",
+    )
     parser.add_argument("--quiet", action="store_true", help="do not log each request")
     parser.add_argument(
         "--self-check",
@@ -69,9 +76,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     facility = load_facility(args.facility)
-    robots = build_fleet()
-    coordinator = FleetCoordinator(facility, robots)
-    service = OrderService(facility, coordinator)
+    if args.state_file is not None and args.state_file.exists():
+        coordinator = load_state(facility, args.state_file)
+        print(f"restored coordinator state from {args.state_file}")
+    else:
+        coordinator = FleetCoordinator(facility, build_fleet())
+    service = OrderService(
+        facility, coordinator, state_path=str(args.state_file) if args.state_file else None
+    )
 
     try:
         server = make_server(
@@ -86,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
 
     host, port = server.server_address[:2]
     print(f"facility : {facility.name} (map version {facility.facility_map_version})")
-    print(f"robots   : {', '.join(sorted(robots))}")
+    print(f"robots   : {', '.join(sorted(coordinator.robots))}")
     print(f"listening: http://{host}:{port}{API_PREFIX}")
     print("endpoints: /health /facility /orders /orders/{id} /orders/{id}/outcome")
     print("           /orders/{id}/verification /dispatch /robots /robots/{id}")
