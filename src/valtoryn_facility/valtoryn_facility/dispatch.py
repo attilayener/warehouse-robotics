@@ -104,13 +104,25 @@ def select_robot(
     min_battery: float = DEFAULT_MIN_BATTERY,
     blocked_nodes: Iterable[str] = (),
     blocked_edges: Iterable[str] = (),
+    low_battery_retryable: bool = False,
+    recovering: Iterable[str] = (),
 ) -> Assignment | Rejection:
     """Pick the closest eligible robot, or explain why dispatch must deny.
 
     ``blocked_nodes``/``blocked_edges`` carry the coordinator's current lane
     reservations: routing must go around them, and a robot that is only
     unreachable *because* of reservations produces a retryable rejection so the
-    order stays queued instead of being permanently denied."""
+    order stays queued instead of being permanently denied.
+
+    ``low_battery_retryable`` is set by the coordinator when the facility has
+    charging stations: a low-battery robot can recover, so the order queues
+    until it does instead of being permanently rejected.
+
+    ``recovering`` lists robot ids that are temporarily unavailable but will
+    return on their own (e.g. docked at a charger); denials caused only by
+    them are retryable. A robot busy with an order is NOT recovering — order
+    completion depends on external execution, so saturation stays a permanent
+    rejection as documented."""
     if not order.required_capabilities:
         return Rejection(
             order.order_id,
@@ -152,11 +164,15 @@ def select_robot(
             continue
         if not robot.available:
             reasons.append(f"{robot_id}: {ROBOT_UNAVAILABLE}")
+            if robot_id in recovering:
+                retryable = True
             continue
         if robot.battery < min_battery:
             reasons.append(
                 f"{robot_id}: {ROBOT_LOW_BATTERY} ({robot.battery:.0%} < {min_battery:.0%})"
             )
+            if low_battery_retryable:
+                retryable = True
             continue
         if robot.at_node not in facility.nodes:
             reasons.append(f"{robot_id}: {NO_ROUTE} (unknown position {robot.at_node!r})")
