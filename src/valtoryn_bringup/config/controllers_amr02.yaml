@@ -52,6 +52,7 @@ amr02/controller_manager:
 diff_drive_controller:
   ros__parameters:
     use_sim_time: true
+    tf_frame_prefix_enable: false
     left_wheel_names: ["amr02_wheel_fl_joint", "amr02_wheel_rl_joint"]
     right_wheel_names: ["amr02_wheel_fr_joint", "amr02_wheel_rr_joint"]
     wheel_separation: 0.60
@@ -71,6 +72,7 @@ diff_drive_controller:
 /amr02/diff_drive_controller:
   ros__parameters:
     use_sim_time: true
+    tf_frame_prefix_enable: false
     left_wheel_names: ["amr02_wheel_fl_joint", "amr02_wheel_rl_joint"]
     right_wheel_names: ["amr02_wheel_fr_joint", "amr02_wheel_rr_joint"]
     wheel_separation: 0.60
@@ -90,6 +92,7 @@ diff_drive_controller:
 amr02/diff_drive_controller:
   ros__parameters:
     use_sim_time: true
+    tf_frame_prefix_enable: false
     left_wheel_names: ["amr02_wheel_fl_joint", "amr02_wheel_rl_joint"]
     right_wheel_names: ["amr02_wheel_fr_joint", "amr02_wheel_rr_joint"]
     wheel_separation: 0.60
@@ -109,6 +112,7 @@ amr02/diff_drive_controller:
 /*/diff_drive_controller:
   ros__parameters:
     use_sim_time: true
+    tf_frame_prefix_enable: false
     left_wheel_names: ["amr02_wheel_fl_joint", "amr02_wheel_rl_joint"]
     right_wheel_names: ["amr02_wheel_fr_joint", "amr02_wheel_rr_joint"]
     wheel_separation: 0.60
