@@ -40,6 +40,43 @@ RMF/LIF export verification vs upstream tools, VDA 5050 transport/conformance
 (G-E), API auth/TLS/rate-limit/WMS contract, charger contention fidelity,
 throughput beyond one host.
 
+**Multi-robot bring-up — implementation design (next session):**
+
+Foundation landed in `9a99287`: `gen_urdf.py --namespace amr02` prefixes all
+link/joint names (`amr02_base_link`, `amr02_laser_link`, …), the sensor gz
+topic (`amr02/scan`), `gz_frame_id`, ros2_control joint names, and adds
+`<ros><namespace>amr02</namespace>` to the gz_ros2_control plugin so its
+controller_manager joins the namespace. `/tf`/`/tf_static` stay global —
+uniqueness comes from prefixed frame names. Unit-tested (46 tests pass).
+
+Remaining work, in order:
+
+1. Generate `generated/ref-amr02_gazebo.urdf` via
+   `gen_urdf.py --backend gazebo --namespace amr02` (needs a per-robot
+   controllers params file if frame ids differ — see step 4).
+2. `sim_bringup.launch.py`: add `second_robot` args (name
+   `valtoryn_ref_amr_02`, spawn pose e.g. `(-7.0, -4.0)`), second
+   `robot_state_publisher` (remap `joint_states`→`/amr02/joint_states`),
+   bridge additions `/amr02/scan` (gz topic `amr02/scan` — verify exact gz
+   topic naming in CI log), second spawner pair with
+   `--controller-manager /amr02/controller_manager`.
+3. `nav2.launch.py`: accept `namespace` + `params_file` args and pass
+   `namespace` through to `nav2_bringup/bringup_launch.py`.
+4. `config/nav2_params_amr02.yaml`: copy of nav2_params.yaml with
+   `base_link`→`amr02_base_link`, `odom` frame→`amr02_odom` (AMCL
+   `odom_frame_id`, costmap `global_frame`/`robot_base_frame`),
+   `/scan`→`/amr02/scan`, odom topics namespaced. Also a controllers param
+   variant for amr02 (`base_frame_id`/`odom_frame_id` → `amr02_*`); the
+   gz_ros2_control `<parameters>` file is per-robot — issue
+   ros-controls/gz_ros2_control#145 documents a param-loading quirk to
+   verify in CI.
+5. New scenario test (e.g. `test_ros_multi_robot.py`): send concurrent
+   `/{ns}/navigate_to_pose` goals to both robots, assert both reach goals
+   and no TF frame collisions (`amr02_*` frames distinct from robot 1's).
+6. Verification: run on the Linux/ROS CI runner (add a job or trigger
+   manually); iterate on gz topic names, param namespaces and Nav2 frame
+   ids from `warehouse_sim.log`.
+
 **Architecture note discovered (2026-12-02):** `sim_bringup.launch.py` does NOT
 launch `ros2_control_node`; `gz_ros2_control`'s Gazebo system plugin loads
 `controller_manager` *inside* the gz-sim process (verified in CI artifact
