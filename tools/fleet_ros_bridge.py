@@ -29,9 +29,11 @@ Usage (inside the ROS environment, repo root as cwd):
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,12 +42,15 @@ sys.path.insert(0, str(ROOT / "src" / "valtoryn_facility"))
 import rclpy  # noqa: E402
 from geometry_msgs.msg import Point32, PoseStamped  # noqa: E402
 from nav2_msgs.action import NavigateToPose  # noqa: E402
+from nav_msgs.msg import Odometry  # noqa: E402
 from rclpy.action import ActionClient  # noqa: E402
 from rclpy.node import Node  # noqa: E402
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy  # noqa: E402
+from std_msgs.msg import String  # noqa: E402
 
 from valtoryn_facility.coordinator import FleetCoordinator, OrderState  # noqa: E402
 from valtoryn_facility.dispatch import Capability, OrderRequest, RobotState  # noqa: E402
+from valtoryn_facility.exporters import vehicle_state  # noqa: E402
 from valtoryn_facility.facility_model import load_facility  # noqa: E402
 
 import valtoryn_interfaces.msg as iface_msgs  # noqa: E402
@@ -157,6 +162,22 @@ class FleetBridge(Node):
         self.create_timer(1.0, self._publish_map)
         self._publish_map()
 
+        # Telemetry: odom -> battery drain; vehicleState JSON -> /fleet/<id>/state
+        self._odom_prev: dict[str, tuple[float, float] | None] = {
+            rid: None for rid, _at, _ns in robots
+        }
+        self._odom_pose: dict[str, tuple[float, float, float]] = {}
+        self._state_pubs = {}
+        for rid, _at, ns in robots:
+            odom_topic = f"{ns.rstrip('/')}/diff_drive_controller/odom"
+            self.create_subscription(
+                Odometry, odom_topic, lambda msg, r=rid: self._odom_cb(r, msg), 10
+            )
+            self._state_pubs[rid] = self.create_publisher(
+                String, f"/fleet/{rid}/state", QoSProfile(depth=1)
+            )
+        self.create_timer(1.0, self._publish_states)
+
         self.create_service(
             iface_srvs.SubmitOrder, "/fleet/submit_order", self._submit_order
         )
@@ -215,6 +236,75 @@ class FleetBridge(Node):
         response.detail = order.rejection_detail or order.queue_detail
         response.route_nodes = list(order.route_nodes)
         return response
+
+    # ---- telemetry ----------------------------------------------------
+    def _odom_cb(self, robot_id: str, msg: Odometry) -> None:
+        p = msg.pose.pose.position
+        prev = self._odom_prev.get(robot_id)
+        if prev is not None:
+            dist = math.hypot(p.x - prev[0], p.y - prev[1])
+            if 0.0 < dist < 1.0:  # guard against teleports/spawn jumps
+                self.coordinator.consume_distance(robot_id, dist)
+        self._odom_prev[robot_id] = (p.x, p.y)
+        q = msg.pose.pose.orientation
+        yaw = math.atan2(
+            2.0 * (q.w * q.z + q.x * q.y),
+            1.0 - 2.0 * (q.y * q.y + q.z * q.z),
+        )
+        self._odom_pose[robot_id] = (p.x, p.y, yaw)
+
+    def _publish_states(self) -> None:
+        """Emit a VDA 5050 v3 vehicleState JSON per robot (master-facing)."""
+        for robot_id, state in self._robots.items():
+            order = self.coordinator.active_order(robot_id)
+            charge = self.coordinator.charge_tasks.get(robot_id)
+            robot = self.coordinator.robots[robot_id]
+            if order is not None:
+                route_nodes = order.route_nodes
+                route_edges = order.route_edges
+                idx = self.coordinator.route_index.get(robot_id, 0)
+                order_id = order.order_id
+                released = idx + 2  # base = nodes already released to the robot
+            elif charge is not None:
+                route_nodes = charge.node_ids
+                route_edges = self.coordinator.route_edges.get(robot_id, ())
+                idx = self.coordinator.route_index.get(robot_id, 0)
+                order_id = ""
+                released = idx + 2
+            else:
+                route_nodes = ()
+                route_edges = ()
+                idx = 0
+                order_id = ""
+                released = 0
+            last_node = route_nodes[idx] if route_nodes else ""
+            last_seq = idx if route_nodes else 0
+            doc = vehicle_state(
+                self.facility,
+                robot_id=robot_id,
+                order_id=order_id,
+                order_update_id=0,
+                node_states=[
+                    (nid, seq, seq < released) for seq, nid in enumerate(route_nodes)
+                ],
+                edge_states=[
+                    (eid, seq, seq + 1 < released)
+                    for seq, eid in enumerate(route_edges)
+                ],
+                last_node_id=last_node,
+                last_node_sequence_id=last_seq,
+                position=self._odom_pose.get(robot_id),
+                battery=robot.battery,
+                driving=state["busy"],
+                charging=charge is not None and charge.docked,
+                header_id=0,
+                timestamp=datetime.now(timezone.utc).strftime(
+                    "%Y-%m-%dT%H:%M:%S.%f"
+                )[:-3] + "Z",
+                serial_number=robot_id,
+            )
+            pub = self._state_pubs[robot_id]
+            pub.publish(String(data=json.dumps(doc)))
 
     # ---- execution ----------------------------------------------------
     def _tick(self) -> None:

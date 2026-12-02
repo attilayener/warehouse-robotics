@@ -189,7 +189,26 @@ def run_fleet_orders(setup: Path) -> bool:
                 time.sleep(5)
         for order_id in pending:
             print(f"  [FAIL] fleet order {order_id}: timed out")
-        return not pending
+        orders_ok = not pending
+
+        # VDA 5050 vehicleState telemetry: each robot publishes JSON state on
+        # /fleet/<id>/state; battery must have drained below the 95% start via
+        # real odometry distance.
+        telemetry_ok = True
+        for rid in ("amr_01", "amr_02"):
+            out = bash(
+                f"timeout 8 ros2 topic echo --once /fleet/{rid}/state",
+                setup, timeout=20,
+            ).stdout
+            soc = None
+            m = re.search(r'"stateOfCharge"\s*:\s*([0-9.]+)', out)
+            if m:
+                soc = float(m.group(1))
+            good = '"powerSupply"' in out and soc is not None and soc < 95.0
+            telemetry_ok = telemetry_ok and good
+            print(f"  [{'PASS' if good else 'FAIL'}] fleet telemetry {rid}: "
+                  f"stateOfCharge={soc}")
+        return orders_ok and telemetry_ok
     finally:
         if bridge.poll() is None:
             bridge.terminate()
