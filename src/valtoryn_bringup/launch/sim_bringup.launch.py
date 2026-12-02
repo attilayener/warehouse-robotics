@@ -212,6 +212,10 @@ def launch_setup(context, *args, **kwargs):
                 # /amr02/robot_description; without this remap both RSPs would
                 # publish competing descriptions on /robot_description.
                 ("robot_description", "/amr02/robot_description"),
+                # Keep amr02's TF tree on the namespaced topics its Nav2 stack
+                # subscribes to; otherwise it pollutes the global /tf tree.
+                ("tf", "/amr02/tf"),
+                ("tf_static", "/amr02/tf_static"),
             ],
             output="screen",
         )
