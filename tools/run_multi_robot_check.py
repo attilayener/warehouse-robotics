@@ -175,10 +175,13 @@ def main() -> int:
             "timeout 10 ros2 run tf2_ros tf2_echo amr02_odom amr02_base_link",
             setup, 20,
         )
+        # tf2_echo prints resolved transforms as "Translation:"/"Rotation:"
+        # lines and does not echo the frame names, so a successful lookup is
+        # detected by transform output rather than frame-id strings.
         checks = {
             "robot1 /scan": bool(scan1.stdout.strip()),
             "robot2 /amr02/scan": bool(scan2.stdout.strip()),
-            "amr02 TF chain": "amr02_base_link" in tf2.stdout,
+            "amr02 TF chain": "Translation" in (tf2.stdout + tf2.stderr),
         }
         for name, passed in checks.items():
             print(f"  [{'PASS' if passed else 'FAIL'}] {name}")
