@@ -153,7 +153,7 @@ def launch_setup(context, *args, **kwargs):
         )
     )
 
-    return [
+    actions = [
         gz_sim,
         spawn_robot,
         robot_state_publisher,
@@ -161,6 +161,83 @@ def launch_setup(context, *args, **kwargs):
         spawner_jsb,
         delayed_ddc,
     ]
+
+    # Optional second robot (multi-robot fleet simulation). Its URDF is
+    # generated with --namespace so all frames/topics are prefixed; its
+    # gz_ros2_control plugin joins the amr02 namespace.
+    second_robot = LaunchConfiguration("second_robot").perform(context)
+    if second_robot.lower() == "true":
+        robot2_urdf_path = LaunchConfiguration("robot2_urdf_path").perform(context)
+        if not robot2_urdf_path or not os.path.exists(robot2_urdf_path):
+            robot2_urdf_path = find_file("generated/ref-amr02_gazebo.urdf")
+        with open(robot2_urdf_path, "r", encoding="utf-8") as f:
+            robot2_description = f.read()
+
+        x2 = LaunchConfiguration("robot2_x_pose").perform(context)
+        y2 = LaunchConfiguration("robot2_y_pose").perform(context)
+        z2 = LaunchConfiguration("robot2_z_pose").perform(context)
+        yaw2 = LaunchConfiguration("robot2_yaw").perform(context)
+
+        spawn_robot2 = Node(
+            package="ros_gz_sim",
+            executable="create",
+            arguments=[
+                "-name", "valtoryn_ref_amr_02",
+                "-string", robot2_description,
+                "-x", x2, "-y", y2, "-z", z2, "-Y", yaw2,
+            ],
+            output="screen",
+        )
+        rsp2 = Node(
+            package="robot_state_publisher",
+            executable="robot_state_publisher",
+            parameters=[{
+                "robot_description": robot2_description,
+                "use_sim_time": True,
+            }],
+            remappings=[("joint_states", "/amr02/joint_states")],
+            output="screen",
+        )
+        bridge2 = Node(
+            package="ros_gz_bridge",
+            executable="parameter_bridge",
+            arguments=[
+                "/amr02/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan",
+            ],
+            parameters=[{"use_sim_time": True}],
+            output="screen",
+        )
+        spawner2_jsb = Node(
+            package="controller_manager",
+            executable="spawner",
+            arguments=[
+                "joint_state_broadcaster",
+                "--controller-manager", "/amr02/controller_manager",
+                "--controller-manager-timeout", "30",
+            ],
+            parameters=[{"use_sim_time": True}],
+            output="screen",
+        )
+        spawner2_ddc = Node(
+            package="controller_manager",
+            executable="spawner",
+            arguments=[
+                "diff_drive_controller",
+                "--controller-manager", "/amr02/controller_manager",
+                "--controller-manager-timeout", "30",
+            ],
+            parameters=[{"use_sim_time": True}],
+            output="screen",
+        )
+        delayed_ddc2 = RegisterEventHandler(
+            OnProcessExit(
+                target_action=spawner2_jsb,
+                on_exit=[spawner2_ddc],
+            )
+        )
+        actions += [spawn_robot2, rsp2, bridge2, spawner2_jsb, delayed_ddc2]
+
+    return actions
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -176,6 +253,12 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("yaw", default_value="-1.570796", description="Spawn Yaw orientation (radians)"),
         DeclareLaunchArgument("urdf_path", default_value="", description="Path to generated URDF description"),
         DeclareLaunchArgument("controllers_file", default_value=default_controllers, description="Path to controllers YAML"),
+        DeclareLaunchArgument("second_robot", default_value="False", description="Spawn a second namespaced AMR"),
+        DeclareLaunchArgument("robot2_urdf_path", default_value="", description="Path to namespaced URDF for robot 2"),
+        DeclareLaunchArgument("robot2_x_pose", default_value="-7.0", description="Robot 2 spawn X"),
+        DeclareLaunchArgument("robot2_y_pose", default_value="-4.0", description="Robot 2 spawn Y"),
+        DeclareLaunchArgument("robot2_z_pose", default_value="0.10", description="Robot 2 spawn Z"),
+        DeclareLaunchArgument("robot2_yaw", default_value="1.570796", description="Robot 2 spawn yaw"),
         OpaqueFunction(function=launch_setup),
     ])
 

@@ -1,0 +1,31 @@
+# Controller configuration for Valtoryn Reference AMR in Gazebo Harmonic
+controller_manager:
+  ros__parameters:
+    update_rate: 50  # Hz
+    use_sim_time: true
+
+    diff_drive_controller:
+      type: diff_drive_controller/DiffDriveController
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+diff_drive_controller:
+  ros__parameters:
+    use_sim_time: true
+    left_wheel_names: ["amr02_wheel_fl_joint", "amr02_wheel_rl_joint"]
+    right_wheel_names: ["amr02_wheel_fr_joint", "amr02_wheel_rr_joint"]
+    wheel_separation: 0.60
+    wheel_radius: 0.075
+    wheel_separation_multiplier: 1.20
+    left_wheel_radius_multiplier: 1.0
+    right_wheel_radius_multiplier: 1.0
+    publish_rate: 50.0
+    use_stamped_vel: true
+    cmd_vel_timeout: 1.5
+    base_frame_id: amr02_base_link
+    odom_frame_id: amr02_odom
+    enable_odom_tf: true
+    pose_covariance_diagonal: [0.001, 0.001, 0.01, 0.01, 0.01, 0.05]
+    twist_covariance_diagonal: [0.01, 0.01, 0.01, 0.01, 0.01, 0.05]
+

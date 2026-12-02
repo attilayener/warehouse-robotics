@@ -41,6 +41,7 @@ def generate_launch_description() -> LaunchDescription:
     y_pose = LaunchConfiguration("y_pose")
     z_pose = LaunchConfiguration("z_pose")
     yaw = LaunchConfiguration("yaw")
+    fleet = LaunchConfiguration("fleet")
 
     default_world = find_file("worlds/warehouse.sdf")
 
@@ -52,6 +53,10 @@ def generate_launch_description() -> LaunchDescription:
     declare_y = DeclareLaunchArgument("y_pose", default_value="4.0", description="Spawn Y coordinate")
     declare_z = DeclareLaunchArgument("z_pose", default_value="0.10", description="Spawn Z coordinate")
     declare_yaw = DeclareLaunchArgument("yaw", default_value="-1.570796", description="Spawn Yaw coordinate")
+    declare_fleet = DeclareLaunchArgument(
+        "fleet", default_value="False",
+        description="Two-robot fleet mode: spawn amr02 and run a second Nav2 stack"
+    )
 
     bringup_launch_path = os.path.join(
         get_package_share_directory("valtoryn_bringup"), "launch", "sim_bringup.launch.py"
@@ -73,12 +78,23 @@ def generate_launch_description() -> LaunchDescription:
             "y_pose": y_pose,
             "z_pose": z_pose,
             "yaw": yaw,
+            "second_robot": fleet,
         }.items(),
     )
 
     nav2 = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(nav2_launch_path),
         condition=UnlessCondition(slam),
+    )
+
+    # Second Nav2 stack for the amr02 robot (fleet mode only)
+    nav2_robot2 = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(nav2_launch_path),
+        launch_arguments={
+            "namespace": "amr02",
+            "params_file": find_file("config/nav2_params_amr02.yaml"),
+        }.items(),
+        condition=[IfCondition(fleet), UnlessCondition(slam)],
     )
 
     slam_nav = IncludeLaunchDescription(
@@ -95,8 +111,10 @@ def generate_launch_description() -> LaunchDescription:
         declare_y,
         declare_z,
         declare_yaw,
+        declare_fleet,
         sim_bringup,
         nav2,
+        nav2_robot2,
         slam_nav,
     ])
 

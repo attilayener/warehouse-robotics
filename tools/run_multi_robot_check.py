@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Multi-robot Gazebo Harmonic verification: two namespaced AMRs, two Nav2 stacks.
+
+Launches ``warehouse_sim.launch.py fleet:=True`` (one Gazebo world, two spawned
+AMRs, per-robot gz_ros2_control/controller_manager/Nav2 namespaces), then checks:
+
+  1. ``/navigate_to_pose`` and ``/amr02/navigate_to_pose`` action servers active
+  2. ``/scan`` and ``/amr02/scan`` both publishing
+  3. ``amr02_odom -> amr02_base_link`` TF chain exists (disjoint from robot 1)
+  4. One navigation goal per robot reaches its target (action SUCCEEDED)
+
+This is a *simulation* check of the fleet bring-up path — not physical
+validation. Requires the same Linux/ROS 2 Jazzy + Gazebo Harmonic host as
+``run_scenarios.py``.
+
+Usage:
+  python3 tools/run_multi_robot_check.py [--timeout SEC]
+"""
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+EXIT_SUCCESS = 0
+EXIT_ENV_UNAVAILABLE = 2
+EXIT_SIM_CRASH = 3
+EXIT_CHECK_FAILED = 4
+
+
+def sh(cmd: list[str] | str, timeout: float = 30.0) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+
+def bash(script: str, setup: Path, timeout: float = 30.0) -> subprocess.CompletedProcess:
+    return sh(f"source {setup} && {script}", timeout=timeout)
+
+
+def generate_artifacts() -> bool:
+    print("[1/4] Generating URDF and launch artifacts...")
+    cfg = ROOT / "config" / "robots" / "ref-amr-diff-v1.yaml"
+    out = ROOT / "generated"
+    out.mkdir(parents=True, exist_ok=True)
+    steps = [
+        [sys.executable, "tools/gen_urdf.py", str(cfg), "--backend", "gazebo",
+         "--params", "src/valtoryn_bringup/config/controllers.yaml",
+         "--out", str(out / "ref-amr-diff-v1_gazebo.urdf")],
+        [sys.executable, "tools/gen_urdf.py", str(cfg), "--backend", "gazebo",
+         "--params", "src/valtoryn_bringup/config/controllers_amr02.yaml",
+         "--namespace", "amr02",
+         "--out", str(out / "ref-amr02_gazebo.urdf")],
+        [sys.executable, "tools/gen_launch.py", str(cfg), "--out-dir", str(out)],
+        [sys.executable, "tools/gen_map.py"],
+    ]
+    for cmd in steps:
+        res = sh(cmd, timeout=60)
+        if res.returncode != 0:
+            print(f"ERROR: {' '.join(cmd)}\n{res.stderr}")
+            return False
+    print("Artifacts generated.")
+    return True
+
+
+def wait_ready(setup: Path, timeout: float = 120.0) -> tuple[bool, str]:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        actions = bash("ros2 action list", setup, timeout=20)
+        names = actions.stdout
+        if "/navigate_to_pose" in names and "/amr02/navigate_to_pose" in names:
+            return True, "both navigate_to_pose servers active"
+        time.sleep(3)
+    return False, "timed out waiting for both action servers"
+
+
+def send_goal(setup: Path, action: str, x: float, y: float, timeout: float = 90.0) -> tuple[bool, str]:
+    goal = (
+        "{pose: {header: {frame_id: map}, "
+        f"pose: {{position: {{x: {x}, y: {y}, z: 0.0}}}}}}}"
+    )
+    res = bash(
+        f"ros2 action send_goal {action} nav2_msgs/action/NavigateToPose "
+        f"'{goal}' --feedback",
+        setup, timeout=timeout,
+    )
+    out = res.stdout + res.stderr
+    if "Goal accepted" in out and ("Succeeded" in out or "succeeded" in out.lower()):
+        return True, out.strip().splitlines()[-1] if out.strip() else "ok"
+    return False, out.strip()[-500:]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--timeout", type=int, default=180)
+    args = parser.parse_args()
+
+    prereqs = {
+        "linux": sys.platform.startswith("linux"),
+        "ros2": shutil.which("ros2") is not None,
+        "gz": shutil.which("gz") is not None,
+        "colcon": shutil.which("colcon") is not None,
+    }
+    print("Preflight:", {k: ("OK" if v else "MISSING") for k, v in prereqs.items()})
+    if not all(prereqs.values()):
+        print("Missing prerequisites; run on the ROS 2 Jazzy CI runner or container.")
+        return EXIT_ENV_UNAVAILABLE
+
+    setup = ROOT / "install" / "setup.bash"
+    if not setup.exists():
+        setup = ROOT / "install" / "setup.sh"
+    if not setup.exists():
+        print("Workspace not built (install/setup.bash missing).")
+        return EXIT_ENV_UNAVAILABLE
+
+    if not generate_artifacts():
+        return EXIT_SIM_CRASH
+
+    log = ROOT / "generated" / "fleet_sim.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    launch = (
+        f"source {setup} && "
+        "ros2 launch valtoryn_bringup warehouse_sim.launch.py "
+        "headless:=True fleet:=True"
+    )
+    print("Launching fleet simulation (this takes a few minutes)...")
+    with open(log, "w", encoding="utf-8") as lf:
+        proc = subprocess.Popen(
+            launch, shell=True, executable="/bin/bash",
+            stdout=lf, stderr=subprocess.STDOUT,
+        )
+    try:
+        ok, msg = wait_ready(setup, timeout=150)
+        print(f"Readiness: {msg}")
+        if not ok:
+            return EXIT_CHECK_FAILED
+
+        # Sensor + TF checks
+        scan1 = bash("timeout 10 ros2 topic echo --once /scan --field ranges", setup, 20)
+        scan2 = bash("timeout 10 ros2 topic echo --once /amr02/scan --field ranges", setup, 20)
+        tf2 = bash(
+            "timeout 10 ros2 run tf2_ros tf2_echo amr02_odom amr02_base_link",
+            setup, 20,
+        )
+        checks = {
+            "robot1 /scan": bool(scan1.stdout.strip()),
+            "robot2 /amr02/scan": bool(scan2.stdout.strip()),
+            "amr02 TF chain": "amr02_base_link" in tf2.stdout,
+        }
+        for name, passed in checks.items():
+            print(f"  [{'PASS' if passed else 'FAIL'}] {name}")
+
+        # One concurrent navigation goal per robot
+        g1, d1 = send_goal(setup, "/navigate_to_pose", -5.0, 0.0)
+        g2, d2 = send_goal(setup, "/amr02/navigate_to_pose", -5.0, -3.0)
+        print(f"  [{'PASS' if g1 else 'FAIL'}] robot1 goal: {d1[:120]}")
+        print(f"  [{'PASS' if g2 else 'FAIL'}] robot2 goal: {d2[:120]}")
+
+        all_ok = all(checks.values()) and g1 and g2
+        print(f"Fleet sim log: {log}")
+        return EXIT_SUCCESS if all_ok else EXIT_CHECK_FAILED
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        for pat in ("gz sim", "ros_gz_bridge", "nav2_container", "robot_state_publisher"):
+            subprocess.run(["pkill", "-9", "-f", pat], capture_output=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

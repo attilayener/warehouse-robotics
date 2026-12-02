@@ -44,6 +44,7 @@ def generate_launch_description() -> LaunchDescription:
     use_sim_time = LaunchConfiguration("use_sim_time")
     autostart = LaunchConfiguration("autostart")
     use_collision_monitor = LaunchConfiguration("use_collision_monitor")
+    namespace = LaunchConfiguration("namespace")
 
     declare_map = DeclareLaunchArgument("map", default_value=default_map, description="Full path to map yaml file")
     declare_params = DeclareLaunchArgument("params_file", default_value=default_params, description="Path to Nav2 params file")
@@ -52,6 +53,10 @@ def generate_launch_description() -> LaunchDescription:
     declare_col_monitor = DeclareLaunchArgument(
         "use_collision_monitor", default_value="True",
         description="Launch Nav2 collision monitor using /scan"
+    )
+    declare_namespace = DeclareLaunchArgument(
+        "namespace", default_value="",
+        description="ROS namespace for this Nav2 stack (multi-robot)"
     )
 
     # Standard Nav2 bringup launch (cmd_vel routed via collision_monitor out topic to diff_drive_controller)
@@ -67,6 +72,7 @@ def generate_launch_description() -> LaunchDescription:
                     "use_sim_time": use_sim_time,
                     "autostart": autostart,
                     "use_collision_monitor": use_collision_monitor,
+                    "namespace": namespace,
                 }.items(),
             ),
         ]
@@ -78,6 +84,7 @@ def generate_launch_description() -> LaunchDescription:
         declare_sim_time,
         declare_autostart,
         declare_col_monitor,
+        declare_namespace,
         nav2_bringup,
     ])
 
