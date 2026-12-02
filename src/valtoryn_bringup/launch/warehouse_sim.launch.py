@@ -15,7 +15,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 
 
 def find_file(relative_path: str) -> str:
@@ -94,7 +94,9 @@ def generate_launch_description() -> LaunchDescription:
             "namespace": "amr02",
             "params_file": find_file("config/nav2_params_amr02.yaml"),
         }.items(),
-        condition=[IfCondition(fleet), UnlessCondition(slam)],
+        condition=IfCondition(
+            PythonExpression(["'", fleet, "' == 'True' and '", slam, "' != 'True'"])
+        ),
     )
 
     slam_nav = IncludeLaunchDescription(
