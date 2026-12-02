@@ -19,6 +19,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import subprocess
 import sys
@@ -78,15 +79,20 @@ def wait_ready(setup: Path, timeout: float = 120.0) -> tuple[bool, str]:
 
 
 def send_goal(setup: Path, action: str, x: float, y: float, timeout: float = 90.0) -> tuple[bool, str]:
-    goal = (
-        "{pose: {header: {frame_id: map}, "
-        f"pose: {{position: {{x: {x}, y: {y}, z: 0.0}}}}}}}"
-    )
-    res = bash(
-        f"ros2 action send_goal {action} nav2_msgs/action/NavigateToPose "
-        f"'{goal}' --feedback",
-        setup, timeout=timeout,
-    )
+    goal = json.dumps({
+        "pose": {
+            "header": {"frame_id": "map"},
+            "pose": {"position": {"x": x, "y": y, "z": 0.0}},
+        }
+    })
+    try:
+        res = bash(
+            f"ros2 action send_goal {action} nav2_msgs/action/NavigateToPose "
+            f"'{goal}' --feedback",
+            setup, timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return False, "goal timed out"
     out = res.stdout + res.stderr
     if "Goal accepted" in out and ("Succeeded" in out or "succeeded" in out.lower()):
         return True, out.strip().splitlines()[-1] if out.strip() else "ok"
