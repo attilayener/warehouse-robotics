@@ -199,12 +199,12 @@ def run_fleet_orders(setup: Path) -> bool:
             out = bash(
                 f"timeout 8 ros2 topic echo --once /fleet/{rid}/state",
                 setup, timeout=20,
-            ).stdout
+            ).stdout.replace("\\", "")
             soc = None
             m = re.search(r'"stateOfCharge"\s*:\s*([0-9.]+)', out)
             if m:
                 soc = float(m.group(1))
-            good = '"powerSupply"' in out and soc is not None and soc < 95.0
+            good = "powerSupply" in out and soc is not None and soc < 95.0
             telemetry_ok = telemetry_ok and good
             print(f"  [{'PASS' if good else 'FAIL'}] fleet telemetry {rid}: "
                   f"stateOfCharge={soc}")
