@@ -149,19 +149,23 @@ def main() -> int:
     try:
         ok, msg = wait_ready(setup, timeout=150)
         print(f"Readiness: {msg}")
+
+        # Always dump TF diagnostics: the amr02 odom->base_link transform is
+        # the known fragile point of the namespaced bring-up.
+        print("Diagnostics: ROS topics matching amr02/tf/odom:")
+        topics = bash("ros2 topic list", setup, timeout=30)
+        for line in topics.stdout.splitlines():
+            if any(k in line for k in ("amr02", "tf", "odom")):
+                print(f"  {line}")
+        for t in ("/amr02/tf", "/tf", "/amr02/diff_drive_controller/odom", "/odom"):
+            probe = bash(
+                f"timeout 5 ros2 topic echo --once {t} "
+                "| grep -m4 -E 'frame_id|child_frame_id'",
+                setup, timeout=15,
+            )
+            print(f"  probe {t}: {(probe.stdout + probe.stderr).strip()[:200] or '(no data)'}")
+
         if not ok:
-            print("Diagnostics: ROS topics matching amr02/tf/odom:")
-            topics = bash("ros2 topic list", setup, timeout=30)
-            for line in topics.stdout.splitlines():
-                if any(k in line for k in ("amr02", "tf", "odom")):
-                    print(f"  {line}")
-            for t in ("/amr02/tf", "/tf", "/amr02/diff_drive_controller/odom", "/odom"):
-                probe = bash(
-                    f"timeout 5 ros2 topic echo --once {t} "
-                    "| grep -m4 -E 'frame_id|child_frame_id'",
-                    setup, timeout=15,
-                )
-                print(f"  probe {t}: {(probe.stdout + probe.stderr).strip()[:200] or '(no data)'}")
             return EXIT_CHECK_FAILED
 
         # Sensor + TF checks
