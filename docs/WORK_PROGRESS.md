@@ -523,3 +523,52 @@ DECISION_GATES G-D).
 Add ROS 2 wiring for the facility layer: a `valtoryn_facility` node that publishes the validated
 `FacilityMap` (built from `facilities/warehouse_ref.yaml`) and a second AMR in the Gazebo twin with
 namespaced controller/Nav2 topics, then rerun `tools/run_scenarios.py` with both robots present.
+
+## 2026-12-02 — Multi-robot Gazebo Harmonic bring-up: PASSED in CI
+
+Second namespaced AMR (`amr02`) now brings up end-to-end in Gazebo Harmonic and CI run
+[46861598241](https://github.com/valtoryn/warehouse-robotics/actions/runs/46861598241) is fully green:
+all three jobs pass, the 10-test scenario suite passes, and the two-robot check reports
+`[PASS]` for robot1 `/scan`, robot2 `/amr02/scan`, the `amr02_odom -> amr02_base_link` TF chain, and a
+SUCCEEDED `navigate_to_pose` goal on **both** robots concurrently.
+
+### What was built
+
+- `tools/gen_urdf.py --namespace amr02` (commit `9a99287`): prefixes every link/frame/joint/topic and
+  the `gz_ros2_control` plugin `<ros><namespace>` so robot 2 joins the `amr02` ROS namespace.
+- `src/valtoryn_bringup/config/controllers_amr02.yaml`, `nav2_params_amr02.yaml`: per-robot params.
+- `sim_bringup.launch.py`: optional `second_robot` spawn + namespaced `robot_state_publisher`,
+  `/amr02/scan` bridge, controller spawners against `/amr02/controller_manager`, `/amr02/robot_description`
+  publisher, namespaced TF remaps, and a `topic_tools relay /tf -> /amr02/tf` node.
+- `nav2.launch.py` / `warehouse_sim.launch.py`: namespace plumbing for the second Nav2 stack.
+- `tools/run_multi_robot_check.py` + CI step "Run two-robot fleet bring-up check".
+
+### Debugging findings (all fixed, each verified via CI)
+
+1. Launch `IncludeLaunchDescription` conditions cannot take lists (`09eca28`).
+2. Check script bugs: f-string braces, `subprocess` `shell=True`, install-space URDF lookup
+   (`397fb05`), `/amr02/robot_description` publisher (`57b4cf0`), namespaced rsp TF (`0963ba5`).
+3. **`controllers_amr02.yaml` node keys**: `/**/` wildcards and bare basenames never reached
+   `/amr02/controller_manager` — the `type` declarations for `diff_drive_controller` were invisible and
+   the spawner failed (`697a378`, `51966f2`). Working form: explicit `/amr02/...` node keys (kept
+   alongside wildcard spellings as a hedge) with `type` nested under `controller_manager`, matching the
+   `controllers.yaml` convention.
+4. **`tf_frame_prefix_enable`**: `diff_drive_controller` prepends the node namespace to frame ids by
+   default, producing `amr02/amr02_odom`; disabled so frames are `amr02_odom`/`amr02_base_link` (`88d5741`).
+5. **TF topic hardcoding**: `diff_drive_controller` publishes odom TF to absolute `/tf`
+   (`DEFAULT_TRANSFORM_TOPIC`), bypassing the namespace — solved with `topic_tools relay` (`9e6a0ce`).
+6. Check-script false negative: `tf2_echo` never prints frame names; success is now detected via
+   `Translation` output (`38a7d24`).
+
+### Remaining work
+
+- Phase 4 leftovers: ROS 2 `FacilityMap` publisher + order consumer, RMF/LIF export verification,
+  VDA 5050 v3 gateway (gate G-E still open), API auth/TLS, multi-host throughput characterisation.
+- `controllers_amr02.yaml` still carries redundant node-key spellings; can be trimmed to the single
+  form proven to work once confirmed which one matched.
+
+## Exact next action
+
+Wire the facility layer into ROS: a node that publishes `FacilityMap` and consumes coordinator
+orders, then extend `run_multi_robot_check.py` (or a new check) to dispatch a fleet order to both
+robots through the coordinator.
