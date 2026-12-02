@@ -1,8 +1,8 @@
 # Controller configuration for the second (namespaced) AMR, amr02, in Gazebo
-# Harmonic. Node keys use the /**/ wildcard so they match the controller
-# nodes regardless of how gz_ros2_control assigns namespaces — the same
-# convention as the official gz_ros2_control namespaced demo.
-/**/controller_manager:
+# Harmonic. Plain node keys match by node basename, so they apply to the
+# namespaced controller nodes (/amr02/controller_manager,
+# /amr02/diff_drive_controller) the same way nav2_params_amr02.yaml does.
+controller_manager:
   ros__parameters:
     update_rate: 50  # Hz
     use_sim_time: true
@@ -10,7 +10,7 @@
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster
 
-/**/diff_drive_controller:
+diff_drive_controller:
   ros__parameters:
     type: diff_drive_controller/DiffDriveController
     use_sim_time: true
