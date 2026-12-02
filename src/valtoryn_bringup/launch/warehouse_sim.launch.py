@@ -98,6 +98,7 @@ def generate_launch_description() -> LaunchDescription:
         PythonLaunchDescriptionSource(nav2_launch_path),
         launch_arguments={
             "namespace": "amr02",
+            "use_namespace": "True",
             "params_file": find_file("config/nav2_params_amr02.yaml"),
         }.items(),
         condition=IfCondition(
