@@ -76,10 +76,13 @@ External formats are views, not storage:
   tests ([tests/test_facility.py](../../tests/test_facility.py)).
 - **RMF navigation graph** — one level named after the facility frame, with vertices and lanes.
 - **LIF** — a lane-indexed view with integer vertex/lane indices.
-- **VDA 5050 order document** — nodes and edges with `sequenceId`, a `released` flag implementing the
-  released-base + horizon model, and `apply_horizon_update()` for monotonic base extension. Wording
-  follows the published order model; conformance testing is still blocked by gate G-E, so this is a
-  document shape, not a certificate.
+- **VDA 5050 order document** — v3 envelope (`headerId`, `timestamp`, `version`, `manufacturer`,
+  `serialNumber`) plus nodes and edges with `sequenceId`, a `released` flag implementing the
+  released-base + horizon model, and `apply_horizon_update()` for monotonic base extension.
+  `vehicle_state()` builds the matching v3 state document (position, battery, node/edge/action
+  states, safety state). Both validate against the upstream JSON schemas vendored at
+  `schemas/vda5050/` ([tests/test_vda5050.py](../../tests/test_vda5050.py)); MQTT transport and
+  live-master interop remain gate G-E, so this is schema conformance, not a certificate.
 
 Known gap: the RMF and LIF exports have not been imported by the upstream tools. Their shapes follow
 the intent recorded in FR-F1; verifying them against a running Open-RMF or traffic-editor instance is
@@ -283,7 +286,8 @@ accounting and report shape.
 - Coordination algorithm beyond all-or-nothing reservation (negotiation, partial reservation,
   multi-robot Gazebo validation).
 - RMF graph and LIF export verification against upstream tooling.
-- VDA 5050 v3 conformance and MQTT transport (gate G-E).
+- VDA 5050 MQTT transport and live-master interop (gate G-E); order/state codecs are schema-valid
+  against the vendored v3 schemas.
 - Order API hardening: authentication, authorisation, TLS, rate limiting, replication and contract
   validation against an actual WMS. The current surface — including its optional single-file state
   persistence — is a skeleton, not an interoperable contract.

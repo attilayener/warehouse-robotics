@@ -240,18 +240,46 @@ def to_lif(facility: FacilityMap) -> dict[str, Any]:
     }
 
 
+VDA5050_VERSION = "3.0.0"
+VDA5050_TIMESTAMP = "1970-01-01T00:00:00.000Z"
+
+
+def _vda_envelope(
+    header_id: int,
+    timestamp: str,
+    manufacturer: str,
+    serial_number: str,
+    version: str = VDA5050_VERSION,
+) -> dict[str, Any]:
+    """Required v3 message envelope (headerId/timestamp/version/manufacturer/serialNumber)."""
+    return {
+        "headerId": int(header_id),
+        "timestamp": timestamp,
+        "version": version,
+        "manufacturer": manufacturer,
+        "serialNumber": serial_number,
+    }
+
+
 def to_vda5050_order(
     facility: FacilityMap,
     order_id: str,
     node_ids: Sequence[str],
     order_update_id: int = 0,
     released_count: int | None = None,
+    *,
+    header_id: int = 0,
+    timestamp: str = VDA5050_TIMESTAMP,
+    manufacturer: str = "valtoryn",
+    serial_number: str = "",
+    order_description: str = "",
 ) -> dict[str, Any]:
     """Build a VDA 5050 v3 order document for a facility route.
 
     ``released_count`` implements the released-base + horizon model: nodes with
     sequenceId below it are released to the robot, the rest are horizon. The
-    shape follows the published order model; conformance is not verified (G-E).
+    document validates against ``schemas/vda5050/order.schema.json`` (vendored
+    from the VDA5050 v3 schema); live-master interop remains gate G-E.
     """
     if len(node_ids) < 2:
         raise ValueError("a VDA 5050 order needs at least two nodes")
@@ -285,23 +313,99 @@ def to_vda5050_order(
     edges = []
     for sequence, (start, end) in enumerate(zip(node_ids, node_ids[1:])):
         edge = facility.edge_between(start, end)
+        # v3 edge schema: maximumSpeed + actions; connectivity is implied by
+        # node sequence, so start/end node ids are not carried on the edge.
         edges.append(
             {
                 "edgeId": edge.id,
                 "sequenceId": sequence,
                 "released": sequence + 1 < released,
-                "startNodeId": start,
-                "endNodeId": end,
-                "maxSpeed": round(facility.effective_speed(edge), 4),
+                "maximumSpeed": round(facility.effective_speed(edge), 4),
+                "actions": [],
             }
         )
 
-    return {
-        "orderId": order_id,
-        "orderUpdateId": int(order_update_id),
-        "nodes": nodes,
-        "edges": edges,
-    }
+    order = _vda_envelope(header_id, timestamp, manufacturer, serial_number)
+    order.update(
+        {
+            "orderId": order_id,
+            "orderUpdateId": int(order_update_id),
+            "orderDescription": order_description,
+            "nodes": nodes,
+            "edges": edges,
+        }
+    )
+    return order
+
+
+def vehicle_state(
+    facility: FacilityMap,
+    robot_id: str,
+    order_id: str,
+    order_update_id: int,
+    node_states: Sequence[tuple[str, int, bool]],
+    edge_states: Sequence[tuple[str, int, bool]],
+    last_node_id: str,
+    last_node_sequence_id: int,
+    position: tuple[float, float, float] | None = None,
+    battery: float = 1.0,
+    driving: bool = False,
+    charging: bool = False,
+    *,
+    header_id: int = 0,
+    timestamp: str = VDA5050_TIMESTAMP,
+    manufacturer: str = "valtoryn",
+    serial_number: str = "",
+) -> dict[str, Any]:
+    """Build a VDA 5050 v3 vehicleState document for one robot.
+
+    ``node_states``/``edge_states`` are ``(id, sequenceId, released)`` triples
+    mirroring the horizon the robot currently holds. ``battery`` is a 0..1
+    fraction and is reported as stateOfCharge percent per the schema.
+    Validates against ``schemas/vda5050/state.schema.json``.
+    """
+    state = _vda_envelope(header_id, timestamp, manufacturer, serial_number)
+    state.update(
+        {
+            "orderId": order_id,
+            "orderUpdateId": int(order_update_id),
+            "lastNodeId": last_node_id,
+            "lastNodeSequenceId": int(last_node_sequence_id),
+            "nodeStates": [
+                {"nodeId": nid, "sequenceId": int(seq), "released": rel}
+                for nid, seq, rel in node_states
+            ],
+            "edgeStates": [
+                {"edgeId": eid, "sequenceId": int(seq), "released": rel}
+                for eid, seq, rel in edge_states
+            ],
+            "driving": bool(driving),
+            "paused": False,
+            "newBaseRequest": False,
+            "actionStates": [],
+            "instantActionStates": [],
+            "powerSupply": {
+                "stateOfCharge": round(min(1.0, max(0.0, battery)) * 100.0, 2),
+                "charging": bool(charging),
+            },
+            "operatingMode": "AUTOMATIC",
+            "errors": [],
+            "safetyState": {
+                "activeEmergencyStop": "NONE",
+                "fieldViolation": False,
+            },
+        }
+    )
+    if position is not None:
+        x, y, theta = position
+        state["mobileRobotPosition"] = {
+            "x": round(x, 4),
+            "y": round(y, 4),
+            "theta": round(theta, 4),
+            "mapId": facility.frame,
+            "localized": True,
+        }
+    return state
 
 
 def apply_horizon_update(
