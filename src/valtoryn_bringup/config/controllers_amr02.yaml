@@ -1,5 +1,9 @@
-# Controller configuration for Valtoryn Reference AMR in Gazebo Harmonic
-controller_manager:
+# Controller configuration for the second (namespaced) AMR, amr02, in Gazebo
+# Harmonic. Node keys must be fully qualified: gz_ros2_control runs a
+# namespaced controller_manager (/amr02/controller_manager) and a plain
+# `controller_manager:` key does not match it, which surfaces as
+# "The 'type' param was not defined" spawner failures.
+/amr02/controller_manager:
   ros__parameters:
     update_rate: 50  # Hz
     use_sim_time: true
@@ -10,7 +14,7 @@ controller_manager:
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster
 
-diff_drive_controller:
+/amr02/diff_drive_controller:
   ros__parameters:
     use_sim_time: true
     left_wheel_names: ["amr02_wheel_fl_joint", "amr02_wheel_rl_joint"]
@@ -28,4 +32,3 @@ diff_drive_controller:
     enable_odom_tf: true
     pose_covariance_diagonal: [0.001, 0.001, 0.01, 0.01, 0.01, 0.05]
     twist_covariance_diagonal: [0.01, 0.01, 0.01, 0.01, 0.01, 0.05]
-
