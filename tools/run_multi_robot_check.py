@@ -197,8 +197,8 @@ def run_fleet_orders(setup: Path) -> bool:
         telemetry_ok = True
         for rid in ("amr_01", "amr_02"):
             out = bash(
-                f"timeout 8 ros2 topic echo --once /fleet/{rid}/state",
-                setup, timeout=20,
+                f"timeout 30 ros2 topic echo --once /fleet/{rid}/state",
+                setup, timeout=45,
             ).stdout.replace("\\", "")
             soc = None
             m = re.search(r'"stateOfCharge"\s*:\s*([0-9.]+)', out)

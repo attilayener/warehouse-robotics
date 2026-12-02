@@ -44,6 +44,7 @@ from geometry_msgs.msg import Point32, PoseStamped  # noqa: E402
 from nav2_msgs.action import NavigateToPose  # noqa: E402
 from nav_msgs.msg import Odometry  # noqa: E402
 from rclpy.action import ActionClient  # noqa: E402
+from rclpy.executors import ExternalShutdownException  # noqa: E402
 from rclpy.node import Node  # noqa: E402
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy  # noqa: E402
 from std_msgs.msg import String  # noqa: E402
@@ -137,7 +138,7 @@ class FleetBridge(Node):
         )
         # robot_id -> execution state for the goal currently in flight
         self._robots = {
-            rid: {"ns": ns, "busy": False, "target": None}
+            rid: {"ns": ns, "busy": False, "target": None, "fails": 0}
             for rid, _at, ns in robots
         }
         # NOTE: must not be named ``_clients`` — that attribute is rclpy's
@@ -170,8 +171,13 @@ class FleetBridge(Node):
         self._state_pubs = {}
         for rid, _at, ns in robots:
             odom_topic = f"{ns.rstrip('/')}/diff_drive_controller/odom"
+            # BEST_EFFORT subscriber is compatible with both reliable and
+            # best-effort odom publishers.
             self.create_subscription(
-                Odometry, odom_topic, lambda msg, r=rid: self._odom_cb(r, msg), 10
+                Odometry,
+                odom_topic,
+                lambda msg, r=rid: self._odom_cb(r, msg),
+                QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT),
             )
             self._state_pubs[rid] = self.create_publisher(
                 String, f"/fleet/{rid}/state", QoSProfile(depth=1)
@@ -382,22 +388,30 @@ class FleetBridge(Node):
             self.get_logger().error(f"{robot_id}: goal result error: {exc}")
             return
         target = self._robots[robot_id]["target"]
-        self._robots[robot_id]["target"] = None
-        self._robots[robot_id]["busy"] = False
+        robot_state = self._robots[robot_id]
+        robot_state["target"] = None
+        robot_state["busy"] = False
         # action_msgs GoalStatus: 4 == STATUS_SUCCEEDED
         if status != 4:
+            robot_state["fails"] += 1
             self.get_logger().warn(
-                f"{robot_id}: goal to {target} ended status={status}"
+                f"{robot_id}: goal to {target} ended status={status} "
+                f"(failure {robot_state['fails']}/3)"
             )
-            order = self.coordinator.active_order(robot_id)
-            if order is not None:
-                try:
-                    self.coordinator.report_outcome(
-                        order.order_id, False, t=self._now()
-                    )
-                except Exception as exc:
-                    self.get_logger().error(f"outcome report failed: {exc}")
+            # Nav2 aborts are often transient (controller recovery). Retry
+            # the same leg a few times before failing the whole order.
+            if robot_state["fails"] >= 3:
+                robot_state["fails"] = 0
+                order = self.coordinator.active_order(robot_id)
+                if order is not None:
+                    try:
+                        self.coordinator.report_outcome(
+                            order.order_id, False, t=self._now()
+                        )
+                    except Exception as exc:
+                        self.get_logger().error(f"outcome report failed: {exc}")
             return
+        robot_state["fails"] = 0
         try:
             self.coordinator.advance_to(robot_id, target, t=self._now())
         except Exception as exc:
@@ -436,11 +450,15 @@ def main() -> int:
     node = FleetBridge(args.facility, args.robot)
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            try:
+                rclpy.shutdown()
+            except Exception:
+                pass
     return 0
 
 
