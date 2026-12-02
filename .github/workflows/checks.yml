@@ -105,7 +105,8 @@ jobs:
             ros-jazzy-nav2-bringup \
             ros-jazzy-slam-toolbox \
             ros-jazzy-ros-gz \
-            ros-jazzy-gz-ros2-control
+            ros-jazzy-gz-ros2-control \
+            ros-jazzy-topic-tools
 
       - name: Build workspace with colcon
         run: |

@@ -256,7 +256,24 @@ def launch_setup(context, *args, **kwargs):
                 on_exit=[spawner2_ddc],
             )
         )
-        actions += [spawn_robot2, rsp2, bridge2, spawner2_jsb, delayed_ddc2]
+        # diff_drive_controller hardcodes its odom->base_link TF broadcast to
+        # the absolute /tf topic, so the namespaced Nav2 stack never sees it.
+        # Relay the global /tf stream onto /amr02/tf; the amr02_* frame names
+        # are disjoint from robot1's, so forwarding the whole stream is safe.
+        tf_relay = Node(
+            package="topic_tools",
+            executable="relay",
+            arguments=[
+                "/tf", "/amr02/tf",
+                "--qos-reliability", "reliable",
+                "--qos-durability", "volatile",
+                "--qos-history", "keep_last",
+                "--qos-depth", "100",
+            ],
+            parameters=[{"use_sim_time": True}],
+            output="screen",
+        )
+        actions += [spawn_robot2, rsp2, bridge2, spawner2_jsb, delayed_ddc2, tf_relay]
 
     return actions
 
