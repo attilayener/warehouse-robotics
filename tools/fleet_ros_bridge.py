@@ -135,8 +135,12 @@ class FleetBridge(Node):
             rid: {"ns": ns, "busy": False, "target": None}
             for rid, _at, ns in robots
         }
-        self._clients = {
-            rid: ActionClient(self, NavigateToPose, f"{ns}navigate_to_pose")
+        # NOTE: must not be named ``_clients`` — that attribute is rclpy's
+        # internal list of service Client objects on Node.
+        self._goal_clients = {
+            rid: ActionClient(
+                self, NavigateToPose, f"{ns.rstrip('/')}/navigate_to_pose"
+            )
             for rid, _at, ns in robots
         }
         self._t0 = time.monotonic()
@@ -260,7 +264,7 @@ class FleetBridge(Node):
         goal.pose.pose.position.y = node.pose.y
         goal.pose.pose.orientation.z = math.sin(node.pose.theta / 2.0)
         goal.pose.pose.orientation.w = math.cos(node.pose.theta / 2.0)
-        client = self._clients[robot_id]
+        client = self._goal_clients[robot_id]
         if not client.wait_for_server(timeout_sec=2.0):
             self.get_logger().warn(f"{robot_id}: action server not ready")
             return
