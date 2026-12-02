@@ -104,6 +104,93 @@ def send_goal(setup: Path, action: str, x: float, y: float, timeout: float = 90.
     return False, out.strip()[-500:]
 
 
+def service_call(setup: Path, svc: str, srv_type: str, request: str,
+                 timeout: float = 30.0) -> str:
+    res = bash(
+        f"ros2 service call {svc} {srv_type} '{request}'",
+        setup, timeout=timeout,
+    )
+    return res.stdout + res.stderr
+
+
+def run_fleet_orders(setup: Path) -> bool:
+    """Drive two facility orders through the ROS fleet bridge to COMPLETED."""
+    print("  [fleet] starting fleet_ros_bridge...")
+    bridge_log = ROOT / "generated" / "fleet_bridge.log"
+    bridge_cmd = (
+        f"source {setup} && cd {ROOT} && "
+        "python3 tools/fleet_ros_bridge.py "
+        "--robot amr_01:pick_1:/ "
+        "--robot amr_02:pick_2:/amr02"
+    )
+    with open(bridge_log, "w", encoding="utf-8") as bf:
+        bridge = subprocess.Popen(
+            bridge_cmd, shell=True, executable="/bin/bash",
+            stdout=bf, stderr=subprocess.STDOUT,
+        )
+    try:
+        # Wait for the order services to appear.
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if "/fleet/submit_order" in bash("ros2 service list", setup, 20).stdout:
+                break
+            time.sleep(2)
+        else:
+            print("  [FAIL] fleet bridge services never appeared")
+            return False
+
+        orders = [
+            ("fleet-check-1", "wms:fc1:v1", "pick_1", "drop_1"),
+            ("fleet-check-2", "wms:fc2:v1", "pick_2", "drop_2"),
+        ]
+        for order_id, key, pickup, dropoff in orders:
+            req = (
+                "{" +
+                f"order_id: '{order_id}', idempotency_key: '{key}', "
+                f"task_type: 'move_pallet', "
+                "required_capabilities: ['navigation.autonomous', 'traffic.route_following'], "
+                f"pickup_node: '{pickup}', dropoff_node: '{dropoff}', "
+                "require_verified: true, priority: 0" +
+                "}"
+            )
+            out = service_call(
+                setup, "/fleet/submit_order",
+                "valtoryn_interfaces/srv/SubmitOrder", req,
+            )
+            print(f"  [fleet] submit {order_id}: {out.strip()[-160:]}")
+
+        # Poll both orders until COMPLETED/terminal or timeout.
+        deadline = time.time() + 420
+        pending = {o[0] for o in orders}
+        while pending and time.time() < deadline:
+            for order_id in list(pending):
+                out = service_call(
+                    setup, "/fleet/order_status",
+                    "valtoryn_interfaces/srv/GetOrderStatus",
+                    f"{{order_id: '{order_id}'}}",
+                )
+                state = ""
+                for token in out.replace("\n", " ").split():
+                    if token.startswith("state="):
+                        state = token.split("=", 1)[1]
+                if state in ("COMPLETED", "FAILED", "REJECTED"):
+                    pending.discard(order_id)
+                    print(f"  [{'PASS' if state == 'COMPLETED' else 'FAIL'}] "
+                          f"fleet order {order_id}: {state}")
+            if pending:
+                time.sleep(5)
+        for order_id in pending:
+            print(f"  [FAIL] fleet order {order_id}: timed out")
+        return not pending
+    finally:
+        if bridge.poll() is None:
+            bridge.terminate()
+            try:
+                bridge.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                bridge.kill()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeout", type=int, default=180)
@@ -192,7 +279,11 @@ def main() -> int:
         print(f"  [{'PASS' if g1 else 'FAIL'}] robot1 goal: {d1[:120]}")
         print(f"  [{'PASS' if g2 else 'FAIL'}] robot2 goal: {d2[:120]}")
 
-        all_ok = all(checks.values()) and g1 and g2
+        # Fleet order phase: the ROS bridge hosts the coordinator, executes
+        # routes through each robot's Nav2 stack and reports order state.
+        fleet_ok = run_fleet_orders(setup)
+
+        all_ok = all(checks.values()) and g1 and g2 and fleet_ok
         print(f"Fleet sim log: {log}")
         return EXIT_SUCCESS if all_ok else EXIT_CHECK_FAILED
     finally:
