@@ -36,7 +36,10 @@ EXIT_CHECK_FAILED = 4
 
 def sh(cmd: list[str] | str, timeout: float = 30.0) -> subprocess.CompletedProcess:
     if isinstance(cmd, str):
-        return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(
+            cmd, shell=True, executable="/bin/bash",
+            capture_output=True, text=True, timeout=timeout,
+        )
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
