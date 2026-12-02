@@ -42,6 +42,7 @@ def generate_launch_description() -> LaunchDescription:
     z_pose = LaunchConfiguration("z_pose")
     yaw = LaunchConfiguration("yaw")
     fleet = LaunchConfiguration("fleet")
+    robot2_urdf_path = LaunchConfiguration("robot2_urdf_path")
 
     default_world = find_file("worlds/warehouse.sdf")
 
@@ -56,6 +57,10 @@ def generate_launch_description() -> LaunchDescription:
     declare_fleet = DeclareLaunchArgument(
         "fleet", default_value="False",
         description="Two-robot fleet mode: spawn amr02 and run a second Nav2 stack"
+    )
+    declare_robot2_urdf = DeclareLaunchArgument(
+        "robot2_urdf_path", default_value="",
+        description="Path to the namespaced amr02 URDF (fleet mode)"
     )
 
     bringup_launch_path = os.path.join(
@@ -79,6 +84,7 @@ def generate_launch_description() -> LaunchDescription:
             "z_pose": z_pose,
             "yaw": yaw,
             "second_robot": fleet,
+            "robot2_urdf_path": robot2_urdf_path,
         }.items(),
     )
 
@@ -114,6 +120,7 @@ def generate_launch_description() -> LaunchDescription:
         declare_z,
         declare_yaw,
         declare_fleet,
+        declare_robot2_urdf,
         sim_bringup,
         nav2,
         nav2_robot2,

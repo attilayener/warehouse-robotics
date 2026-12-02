@@ -129,10 +129,13 @@ def main() -> int:
 
     log = ROOT / "generated" / "fleet_sim.log"
     log.parent.mkdir(parents=True, exist_ok=True)
+    gen = ROOT / "generated"
     launch = (
         f"source {setup} && "
         "ros2 launch valtoryn_bringup warehouse_sim.launch.py "
-        "headless:=True fleet:=True"
+        f"headless:=True fleet:=True "
+        f"urdf_path:={gen / 'ref-amr-diff-v1_gazebo.urdf'} "
+        f"robot2_urdf_path:={gen / 'ref-amr02_gazebo.urdf'}"
     )
     print("Launching fleet simulation (this takes a few minutes)...")
     with open(log, "w", encoding="utf-8") as lf:

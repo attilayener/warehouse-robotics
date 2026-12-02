@@ -43,6 +43,17 @@ def find_file(relative_path: str) -> str:
     return str(root_p)
 
 
+def find_generated(filename: str) -> str:
+    # generated/ is a build artifact at the repository root and is not
+    # installed into the share space, so walk up from this file (which may
+    # live under install/.../share/) until a generated/ dir contains it.
+    for base in Path(__file__).resolve().parents:
+        cand = base / "generated" / filename
+        if cand.exists():
+            return str(cand)
+    return str(Path(__file__).resolve().parents[3] / "generated" / filename)
+
+
 def launch_setup(context, *args, **kwargs):
     headless = LaunchConfiguration("headless").perform(context).lower() == "true"
     x_pose = LaunchConfiguration("x_pose").perform(context)
@@ -60,11 +71,11 @@ def launch_setup(context, *args, **kwargs):
     urdf_path = LaunchConfiguration("urdf_path").perform(context)
     if not urdf_path or not os.path.exists(urdf_path):
         # Fall back to generated or default location
-        candidate = find_file("generated/ref-amr-diff-v1_gazebo.urdf")
+        candidate = find_generated("ref-amr-diff-v1_gazebo.urdf")
         if os.path.exists(candidate):
             urdf_path = candidate
         else:
-            urdf_path = find_file("generated/spike_robot.urdf")
+            urdf_path = find_generated("spike_robot.urdf")
 
     with open(urdf_path, "r", encoding="utf-8") as f:
         robot_description = f.read()
@@ -169,7 +180,7 @@ def launch_setup(context, *args, **kwargs):
     if second_robot.lower() == "true":
         robot2_urdf_path = LaunchConfiguration("robot2_urdf_path").perform(context)
         if not robot2_urdf_path or not os.path.exists(robot2_urdf_path):
-            robot2_urdf_path = find_file("generated/ref-amr02_gazebo.urdf")
+            robot2_urdf_path = find_generated("ref-amr02_gazebo.urdf")
         with open(robot2_urdf_path, "r", encoding="utf-8") as f:
             robot2_description = f.read()
 
