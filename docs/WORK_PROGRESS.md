@@ -572,3 +572,29 @@ SUCCEEDED `navigate_to_pose` goal on **both** robots concurrently.
 Wire the facility layer into ROS: a node that publishes `FacilityMap` and consumes coordinator
 orders, then extend `run_multi_robot_check.py` (or a new check) to dispatch a fleet order to both
 robots through the coordinator.
+
+## 2026-12-02 (later) — Facility layer wired into ROS: fleet orders COMPLETED in Gazebo
+
+CI run [46878665710](https://github.com/valtoryn/warehouse-robotics/actions/runs/46878665710) is fully
+green. The two-robot check now goes end-to-end through the facility layer:
+
+* `valtoryn_interfaces`: new `SubmitOrder.srv` / `GetOrderStatus.srv` (proposed contracts; order
+  semantics stay in the coordinator).
+* `tools/fleet_ros_bridge.py`: ROS node hosting `FleetCoordinator`, publishing `FacilityMap` on
+  `/facility_map` (transient-local), serving `/fleet/submit_order` + `/fleet/order_status`, and
+  executing routes as `navigate_to_pose` goals on each robot's Nav2 stack
+  (`advance_to`/`complete_route`/`report_outcome` reporting).
+* `run_multi_robot_check.py` submits `pick_1->drop_1` and `pick_2->drop_2`; both orders reached
+  `COMPLETED` while both robots navigated concurrently in Gazebo Harmonic.
+
+Debugging: the bridge initially crashed the executor because `self._clients` shadowed
+`rclpy.Node._clients` (robot-id strings leaked into `node.clients`); also fixed the action-topic
+join for the root namespace. Honest boundaries unchanged: battery drain is not metered per leg,
+pick outcomes are auto-confirmed on goal success, comms-loss is not exercised, and this is
+simulation evidence only.
+
+## Exact next action
+
+Remaining Phase 4 items: ROS-side robot telemetry into the coordinator (real battery/position
+callbacks instead of bridge-side accounting), VDA 5050 v3 gateway transport (gate G-E), RMF/LIF
+export verification, order API auth/TLS, and multi-host throughput characterisation.
