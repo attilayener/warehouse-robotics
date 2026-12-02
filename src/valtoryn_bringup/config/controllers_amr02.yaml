@@ -1,21 +1,18 @@
 # Controller configuration for the second (namespaced) AMR, amr02, in Gazebo
-# Harmonic. Node keys must be fully qualified: gz_ros2_control runs a
-# namespaced controller_manager (/amr02/controller_manager) and a plain
-# `controller_manager:` key does not match it, which surfaces as
-# "The 'type' param was not defined" spawner failures.
-/amr02/controller_manager:
+# Harmonic. Node keys use the /**/ wildcard so they match the controller
+# nodes regardless of how gz_ros2_control assigns namespaces — the same
+# convention as the official gz_ros2_control namespaced demo.
+/**/controller_manager:
   ros__parameters:
     update_rate: 50  # Hz
     use_sim_time: true
 
-    diff_drive_controller:
-      type: diff_drive_controller/DiffDriveController
-
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster
 
-/amr02/diff_drive_controller:
+/**/diff_drive_controller:
   ros__parameters:
+    type: diff_drive_controller/DiffDriveController
     use_sim_time: true
     left_wheel_names: ["amr02_wheel_fl_joint", "amr02_wheel_rl_joint"]
     right_wheel_names: ["amr02_wheel_fr_joint", "amr02_wheel_rr_joint"]
