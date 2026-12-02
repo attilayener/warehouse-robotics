@@ -295,6 +295,42 @@ class GenUrdfTests(unittest.TestCase):
         gz_plugin = urdf.find(".//gazebo/plugin[@filename='gz_ros2_control-system']")
         self.assertIsNotNone(gz_plugin)
 
+    def test_namespace_prefixes_all_frames_and_topics(self):
+        config = yaml.safe_load(
+            (ROOT / "config/robots/ref-amr-diff-v1.yaml").read_text(encoding="utf-8")
+        )
+        plain = gen_urdf.generate(config, backend_override="gazebo")
+        ns = gen_urdf.generate(
+            config, backend_override="gazebo", namespace="amr02"
+        )
+        plain_names = {el.get("name") for el in plain.findall("link")}
+        ns_names = {el.get("name") for el in ns.findall("link")}
+        self.assertIn("base_link", plain_names)
+        self.assertIn("amr02_base_link", ns_names)
+        self.assertNotIn("base_link", ns_names)
+        for w in ("fl", "fr", "rl", "rr"):
+            self.assertIn(f"amr02_wheel_{w}_link", ns_names)
+        # Sensor frame and topic are namespaced; plugin joins the namespace.
+        self.assertIn("amr02_laser_link", ns_names)
+        ns_text = ET.tostring(ns, encoding="unicode")
+        self.assertIn("<topic>amr02/scan</topic>", ns_text)
+        self.assertIn("<namespace>amr02</namespace>", ns_text)
+        # Joint names inside ros2_control match the prefixed URDF joints.
+        rc_joint_names = {
+            j.get("name") for j in ns.find("ros2_control").findall("joint")
+        }
+        self.assertEqual(
+            rc_joint_names, {f"amr02_wheel_{w}_joint" for w in ("fl", "fr", "rl", "rr")}
+        )
+
+    def test_namespace_strips_slashes(self):
+        config = yaml.safe_load(
+            (ROOT / "config/robots/ref-amr-diff-v1.yaml").read_text(encoding="utf-8")
+        )
+        urdf = gen_urdf.generate(config, namespace="/amr_02/")
+        names = {el.get("name") for el in urdf.findall("link")}
+        self.assertIn("amr_02_base_link", names)
+
     def test_lidar_sensor_generated(self):
         config = yaml.safe_load(
             (ROOT / "config/robots/ref-amr-diff-v1.yaml").read_text(encoding="utf-8")
