@@ -43,7 +43,6 @@ from nav2_msgs.action import NavigateToPose  # noqa: E402
 from rclpy.action import ActionClient  # noqa: E402
 from rclpy.node import Node  # noqa: E402
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy  # noqa: E402
-from std_msgs.msg import Header  # noqa: E402
 
 from valtoryn_facility.coordinator import FleetCoordinator, OrderState  # noqa: E402
 from valtoryn_facility.dispatch import Capability, OrderRequest, RobotState  # noqa: E402
@@ -70,7 +69,8 @@ def _capabilities() -> dict[str, Capability]:
 
 def facility_to_msg(facility, stamp) -> "iface_msgs.FacilityMap":
     msg = iface_msgs.FacilityMap()
-    msg.header = Header(stamp=stamp, frame_id=facility.frame)
+    msg.header.stamp = stamp
+    msg.header.frame_id = facility.frame
     msg.facility_map_version = str(facility.facility_map_version)
     for n in facility.nodes.values():
         node = iface_msgs.FacilityNode()

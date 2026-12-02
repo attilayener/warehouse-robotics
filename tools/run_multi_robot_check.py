@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -137,6 +138,11 @@ def run_fleet_orders(setup: Path) -> bool:
             time.sleep(2)
         else:
             print("  [FAIL] fleet bridge services never appeared")
+            if bridge_log.exists():
+                tail = bridge_log.read_text(encoding="utf-8",
+                                            errors="replace").strip().splitlines()
+                for line in tail[-25:]:
+                    print(f"    bridge| {line}")
             return False
 
         orders = [
@@ -169,10 +175,12 @@ def run_fleet_orders(setup: Path) -> bool:
                     "valtoryn_interfaces/srv/GetOrderStatus",
                     f"{{order_id: '{order_id}'}}",
                 )
+                # ros2 service call prints fields as `name: value` or
+                # `name=value`; accept both.
                 state = ""
-                for token in out.replace("\n", " ").split():
-                    if token.startswith("state="):
-                        state = token.split("=", 1)[1]
+                m = re.search(r"state[=:]\s*'?([A-Z_]+)'?", out)
+                if m:
+                    state = m.group(1)
                 if state in ("COMPLETED", "FAILED", "REJECTED"):
                     pending.discard(order_id)
                     print(f"  [{'PASS' if state == 'COMPLETED' else 'FAIL'}] "

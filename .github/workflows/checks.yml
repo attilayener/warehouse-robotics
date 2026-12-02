@@ -138,3 +138,4 @@ jobs:
             generated/ref-amr-diff-v1_gazebo.urdf
             generated/ref-amr02_gazebo.urdf
             generated/fleet_report.json
+            generated/fleet_bridge.log
