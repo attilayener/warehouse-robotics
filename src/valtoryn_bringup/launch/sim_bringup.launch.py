@@ -206,7 +206,13 @@ def launch_setup(context, *args, **kwargs):
                 "robot_description": robot2_description,
                 "use_sim_time": True,
             }],
-            remappings=[("joint_states", "/amr02/joint_states")],
+            remappings=[
+                ("joint_states", "/amr02/joint_states"),
+                # gz_ros2_control's namespaced controller_manager subscribes
+                # /amr02/robot_description; without this remap both RSPs would
+                # publish competing descriptions on /robot_description.
+                ("robot_description", "/amr02/robot_description"),
+            ],
             output="screen",
         )
         bridge2 = Node(
