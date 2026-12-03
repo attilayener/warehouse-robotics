@@ -29,6 +29,7 @@ Usage (inside the ROS environment, repo root as cwd):
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import math
 import sys
@@ -222,7 +223,20 @@ class FleetBridge(Node):
     def _now(self) -> float:
         return time.monotonic() - self._t0
 
+    def _check_auth(self, request) -> bool:
+        token = getattr(self, "_auth_token", None)
+        if token is None:
+            return True
+        return hmac.compare_digest(
+            getattr(request, "auth_token", "") or "", token
+        )
+
     def _submit_order(self, request, response):
+        if not self._check_auth(request):
+            response.accepted = False
+            response.state = "UNAUTHORIZED"
+            response.detail = "invalid or missing auth_token"
+            return response
         try:
             order_request = OrderRequest(
                 order_id=request.order_id,
@@ -246,6 +260,11 @@ class FleetBridge(Node):
         return response
 
     def _order_status(self, request, response):
+        if not self._check_auth(request):
+            response.found = False
+            response.state = "UNAUTHORIZED"
+            response.detail = "invalid or missing auth_token"
+            return response
         if not self.coordinator.has_order(request.order_id):
             response.found = False
             return response
@@ -487,10 +506,16 @@ def main() -> int:
         default=None,
         help="optional path to mirror latest vehicleState JSON docs to",
     )
+    parser.add_argument(
+        "--auth-token",
+        default=None,
+        help="require this shared secret in order service requests",
+    )
     args = parser.parse_args()
 
     rclpy.init()
     node = FleetBridge(args.facility, args.robot, state_out=args.state_out)
+    node._auth_token = args.auth_token
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

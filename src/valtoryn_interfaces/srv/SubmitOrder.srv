@@ -11,6 +11,7 @@ string pickup_node
 string dropoff_node
 bool require_verified
 int32 priority
+string auth_token  # optional shared-secret check; ignored when the bridge runs without --auth-token
 ---
 bool accepted          # false only for malformed requests; queued/denied
                        # outcomes are reported via state/detail

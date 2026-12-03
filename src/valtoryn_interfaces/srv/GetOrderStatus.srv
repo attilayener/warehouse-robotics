@@ -2,6 +2,7 @@
 # Status: proposed interface — not implemented.
 
 string order_id
+string auth_token  # optional shared-secret check
 ---
 bool found
 string state           # OrderState value, or "" when not found
