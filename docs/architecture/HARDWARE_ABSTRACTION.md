@@ -62,7 +62,8 @@ upstream contribution (R03 unresolved #3).
 
 ## 4. Actuator and drive boundary
 
-Two swappable backends behind one interface (R03 §15.6 [REC]):
+The interface is intended to support interchangeable drive families (R03 §15.6 [REC]); the currently implemented
+CiA 402 path is a virtual-drive software model only. Physical drive integration is tracked separately in issue #18.
 
 | Backend | Interface | Status |
 |---|---|---|
@@ -97,8 +98,9 @@ layer; never configure it on safety-scanner data as if it were protective.
 
 ## 7. Compute boundary
 
-- Primary: Jetson Orin class (AI workloads) or industrial x86 — decision gated on Ubuntu 26.04 BSP
-  availability (R04 Gate A, R03 §12). Pi 5 acceptable as gateway/diagnostic node.
+- Primary candidate: Jetson Orin class (AI workloads); ROS 2 Jazzy on Ubuntu 24.04 is the maintained software
+  baseline following Gate G-A / ADR-013. The final compute board, JetPack/BSP, carrier and thermal configuration
+  remain subject to supplier selection and hardware validation. Pi 5 remains a possible gateway/diagnostic node.
 - MCU layer (STM32 class): hard real-time wheel/steer loops, brake and watchdog handling; micro-ROS optional
   convenience bridge, never a safety layer (R03 §12 [REC]).
 - Real-time path: motor control inside ros2_control CM loop and/or MCU; ROS graph is not the RT path for
