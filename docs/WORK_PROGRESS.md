@@ -697,3 +697,20 @@ roadmap.
 
 Phase 5 (hardware bring-up) per `docs/engineering/DEVELOPMENT_ROADMAP.md`; first gate is the
 ROS distro pin decision (G-A: evidence favours Jazzy for the first hardware target).
+
+## Audit-issue remediation (all six issues closed)
+
+Each audit finding was fixed on a dedicated branch and merged via its own PR:
+
+| Issue | PR | Fix |
+|---|---|---|
+| #8 `--token` CLI exposure | #12 | Deprecated flag; `VALTORYN_API_TOKEN` env var is the supported path |
+| #10 state integrity | #13 | SHA-256 checksum field on coordinator state JSON, verified on load |
+| #7 audit trail + persisted rate limits | #14 | Append-only audit log for mutations; token-bucket state persisted across restarts |
+| #6 ROS order-intake auth | #15 | Optional `auth_token` field on SubmitOrder/GetOrderStatus; bridge enforces shared secret when configured |
+| #9 export verification | #16 | Structural contract tests: RMF nav-graph vertex/edge/lane refs and LIF facility refs must resolve |
+| #11 charger contention | #17 | `maybe_send_to_charge` skips charger nodes already claimed by another robot's charge task |
+
+CI green on `main` @ `ae5e39f` (run 47023799666). Issues #6–#11 all closed.
+Remaining Phase 4 externals unchanged: VDA live-master interop, RMF/LIF verification
+against upstream tools, multi-host throughput characterization.
