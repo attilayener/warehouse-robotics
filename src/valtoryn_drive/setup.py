@@ -15,7 +15,7 @@ setup(
         # Optional: required only for the physical socketcan bus.
         # The virtual bus (HIL/sim/tests) needs nothing extra.
         "socketcan": ["python-can>=4.2,<5.0"],
-    ],
+    },
     entry_points={
         "console_scripts": [
             "valtoryn-drive-daemon = valtoryn_drive.daemon_cli:main",
