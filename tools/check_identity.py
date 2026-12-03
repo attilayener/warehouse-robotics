@@ -42,13 +42,6 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 def load_yaml(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
-try:
-    from packaging.specifiers import SpecifierSet
-    from packaging.version import Version
-except ImportError:  # pragma: no cover - packaging ships with setuptools/pip
-    SpecifierSet = None
-    Version = None
-
 # Module types that sit on the motion/safety path even when a manifest does
 # not (yet) carry an explicit safety block.
 _MOTION_PATH_TYPES = {
@@ -82,15 +75,22 @@ def _is_motion_path(entry: dict) -> bool:
 
 
 def firmware_in_range(firmware: str, firmware_range: str) -> bool:
-    if SpecifierSet is None:
-        raise RuntimeError("packaging library required for firmware range checks")
+    """SemVer-range check, fail-closed.
+
+    Reuses check_config's npm-style range parser (the same syntax manifests
+    use for ``version`` fields). An unparseable range or firmware returns
+    False — at gate C3 an identity we cannot verify is an identity we
+    reject on the motion/safety path.
+    """
+    import check_config  # same-directory tool; lazy so yaml-only use stays light
+
+    if check_config.parse_range(str(firmware_range)) is None:
+        return False
     try:
-        # Manifests declare npm-style ranges (">=1.0.0 <2.0.0"); PEP 440
-        # SpecifierSet wants comma separation.
-        spec = SpecifierSet(str(firmware_range).replace(" ", ","))
-        return Version(str(firmware)) in spec
-    except Exception:
-        return False  # unparseable range or firmware fails closed
+        check_config.version_tuple(str(firmware))
+    except (ValueError, AttributeError):
+        return False
+    return check_config.range_satisfied(str(firmware_range), str(firmware))
 
 
 def verify_identity(config_path: Path, observed: dict) -> tuple[list[dict], int]:
