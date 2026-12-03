@@ -56,6 +56,14 @@ collaborators, organization membership or ownership. The owner is the sole proje
 - Passing simulation tests is never physical safety certification. Nothing in this project is safety-rated unless a
   qualified third-party assessment says so and that assessment is linked from the repository.
 
+## Current repository state
+
+The repository contains implemented ROS 2 packages, configuration tooling, Gazebo/Nav2 simulation, a facility/fleet
+software layer, order API, VDA 5050 gateway prototype, and drive-development code. Current evidence and explicit
+limitations are maintained in `docs/engineering/IMPLEMENTATION_STATUS.md`. In particular, the physical SocketCAN/CiA
+402 drive adapter and physical safety channel are not complete. Do not describe the generated physical backend or
+C++ daemon client as proof of a working physical drive path.
+
 ## Repository conventions
 
 - Documentation lives under `docs/` (`research/`, `architecture/`, `engineering/`, `references/`). Do not create

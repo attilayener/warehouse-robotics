@@ -1,41 +1,40 @@
 # Dependency compatibility matrix
 
-> **Status:** Living artifact (R01 §8 recommendation). Records which component versions are known to
-> be compatible, proposed, or unresolved. The ROS distro pin is **not frozen** — see
-> [DECISION_GATES.md](DECISION_GATES.md) G-A and [TECHNOLOGY_DECISIONS.md](../architecture/TECHNOLOGY_DECISIONS.md) TD-2.
-> Evidence tags per CLAUDE.md. Checked 2026-11.
+> **Status:** Living compatibility record. The maintained software baseline is ROS 2 Jazzy on Ubuntu 24.04 with Gazebo Harmonic. This matrix records CI/build evidence separately from physical hardware readiness. Last reviewed: 3 December 2026.
 
 ## Matrix
 
-| Component | Proposed version | Status | Notes / evidence |
+| Component | Maintained baseline | Status | Notes |
 |---|---|---|---|
-| ROS 2 distro | Jazzy Jalisco (LTS to May 2029) | **Active baseline** | Ubuntu 24.04 LTS; matches JetPack 7.2 on Jetson Orin Nano natively (DECISION_GATES G-A) |
-| Gazebo | Harmonic (gz-sim 8, LTS to May 2029) | **Verified released** | Official Gazebo LTS pairing for ROS 2 Jazzy on Ubuntu 24.04; debian `ros-jazzy-ros-gz` |
-| `ros_gz` / `gz_ros2_control` | Harmonic-matched (`ros-jazzy-gz-ros2-control`) | **Verified released** | Official hardware plugin and transport bridge for Gazebo Harmonic on Jazzy |
-| `ros2_control` / `ros2_controllers` | 4.x (Jazzy) | **Verified released** | `DiffDriveHardware` uses `on_init(const HardwareComponentInterfaceParams &)` (Jazzy API) |
-| Nav2 | Jazzy release (`ros-jazzy-navigation2`) | **Verified released** | SmacPlanner2D, Navfn, Regulated Pure Pursuit, AMCL, Collision Monitor, Waypoint Follower |
-| `slam_toolbox` | 2.10.x (Jazzy release) | **Verified released** | Online async 2D mapping via Ceres solver; LGPL-2.1 |
-| `robot_localization` | 3.11.x | Proposed | Apache-2.0 |
-| BehaviorTree.CPP | 4.x (`ros-jazzy-behaviortree-cpp`) | **Verified released** | C++17, Groot2 compatible, non-blocking actions; `valtoryn_task_bt` |
-| RMW | `rmw_fastrtps_cpp` default; `rmw_zenoh_cpp` spike | Proposed | Never mix RMWs in one system; Zenoh spike is a G-gated evaluation |
-| VDA 5050 library | spec 3.0.x; library TBD | **Gap confirmed** | `vda5050_interfaces` implements spec **2.0.0** only; master API experimental (G-E). Thin-build contingency |
-| Open-RMF | optional backend | Deferred | Never a core dependency (TD-10) |
-| `rplidar_ros` / `sllidar_ros2` | 2.1.0-5 (Lyrical) / Jazzy release | Verified released | Upstream actively maintained; available on Jazzy and Lyrical |
-| SICK / Hokuyo safety scanners | `sick_safetyscanners2` (Jazzy) / `urg_node2` | Verified telemetry | Protective function is in safety domain (hardwired OSSD); ROS telemetry is diagnostic Ethernet |
-| RGB-D / Depth Cameras | `realsense2_camera`, `orbbec_camera`, `depthai-ros` | Verified released on Jazzy | Shortlist supported on Ubuntu 24.04 / Jazzy LTS |
-| Motor drive interfaces | custom `ros2_control` components (`valtoryn_diff_drive`) | Required build | CiA 402 / CAN-FD via Linux SocketCAN; no third-party package dependency |
+| ROS 2 | Jazzy Jalisco | **Active and CI-built** | Ubuntu 24.04 baseline; decision recorded in ADR-013 / Gate G-A |
+| Gazebo | Harmonic (gz-sim 8) | **CI-built and simulated** | Used by the headless Gazebo/Nav2 workflow |
+| `ros_gz` / `gz_ros2_control` | Jazzy/Harmonic-matched packages | **CI-built** | Simulation bridge and ros2_control Gazebo plugin |
+| `ros2_control` / `ros2_controllers` | Jazzy 4.x line | **CI-built** | Current hardware plugin uses the Jazzy API |
+| Nav2 | Jazzy release | **CI-built and simulated** | Navigation, AMCL, costmaps, controller/planner servers and multi-robot test |
+| `slam_toolbox` | Jazzy release | **Dependency configured** | Physical mapping and sensor validation remain open |
+| `robot_localization` | Jazzy-compatible release | **Proposed/integration incomplete** | Final fusion configuration and physical IMU data remain open |
+| BehaviorTree.CPP | ROS Jazzy package (4.x) | **CI-built** | `valtoryn_task_bt` provides navigation action and fail-closed material-handling stubs |
+| RMW | `rmw_fastrtps_cpp` | **Configured baseline** | Selected in robot config; alternate RMW is not a release baseline |
+| VDA 5050 | v3 JSON/MQTT thin gateway | **Prototype; interoperability open** | Upstream ROS interfaces package targets v2.0.0; Valtoryn v3 transport is tested with fake MQTT client only |
+| Open-RMF | Optional future adapter | **Deferred** | Export shape exists; upstream import/traffic negotiation not verified |
+| Navigation LiDAR | `rplidar_ros` / `sllidar_ros2` candidate packages | **Jazzy availability checked** | Final sensor model and physical driver acceptance remain open |
+| Safety scanner telemetry | `sick_safetyscanners2` / `urg_node2` candidates | **Telemetry path identified** | ROS telemetry is not a protective safety function; safety outputs remain independent |
+| RGB-D cameras | `realsense2_camera`, `orbbec_camera`, `depthai-ros` candidates | **Jazzy availability checked** | No final camera selection or physical integration claim |
+| Motor drive software | `valtoryn_diff_drive`, CiA 402 codec, virtual drive and daemon client | **Software prototype** | Virtual bus tests pass. Physical SocketCAN dispatch/drive adapter is not implemented; do not use as a physical backend (issue #18). |
+| IMU | MCU/serial/CAN bridge concept | **Open** | Driver integration and Allan-variance measurements tracked in issue #19 |
+| Safety domain | Independent controller/scanner/STO path | **Open physical integration** | Physical channel and MCU link tracked in issue #20 |
 
 ## Rules
 
-1. **Pin distro + Gazebo + `ros_gz` as a unit** — never mix majors (TECHNOLOGY_DECISIONS §4).
-2. Every matrix row gets a status: `verified` / `proposed` / `unresolved` / `rejected`. This table
-   must be updated whenever a gate passes or a dependency is added.
-3. New dependencies require an ADR (CLAUDE.md) and a row here.
-4. License column is tracked informally here; `slam_toolbox` (LGPL-2.1) is the only copyleft entry —
-   confirm dynamic-linking compliance before release.
+1. Pin ROS 2, Ubuntu, Gazebo and `ros_gz` as a compatible set. Do not infer compatibility from package names alone.
+2. Use separate evidence labels for dependency availability, CI build, simulation, and physical hardware integration.
+3. Update this matrix when a decision gate passes, a version changes, or a dependency is added or removed.
+4. Significant dependencies and architecture changes require an ADR.
+5. Audit third-party licenses before release. The current repository records SLAM Toolbox as LGPL-2.1; verify the full dependency/license inventory before distributing binaries.
 
-## Open questions feeding this matrix
+## Remaining dependency evidence
 
-- A-1: ROS distribution pin (blocked on owner decision, informed by G-A).
-- G-C spike results will confirm or break the Nav2/Gazebo rows for the pinned distro.
-- Camera shortlist not fixed → camera driver rows pending.
+- Physical drive model, firmware, bus settings, SocketCAN and CiA 402 conformance: issue #18.
+- IMU and MCU link selection/integration: issues #19 and #20.
+- Final sensor, compute carrier, BMS, charger and motor supplier choices: hardware selection and site/supplier measurements.
+- VDA 5050 live-master interoperability and RMF upstream import: Phase 4 external validation.

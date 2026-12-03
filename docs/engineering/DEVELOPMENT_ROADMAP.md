@@ -1,178 +1,98 @@
 # Development roadmap — Valtoryn platform
 
-> **Status:** Active platform roadmap. Architecture, interface packages, hardware abstraction, mock bring-up, and physics-based autonomous simulation are implemented and verified in CI.
-> **Basis:** R02 §7.8 phasing, R04 §4.3 gates, RESEARCH_AUDIT open items A-1..A-10, TECHNOLOGY_DECISIONS G-A..G-F.
-> Ordering is dependency-driven: gates and decisions precede implementation.
+> **Status:** Active. This roadmap reflects the current repository state as of 3 December 2026. The [implementation status](IMPLEMENTATION_STATUS.md) is the source of truth for verified software and simulation evidence; earlier work-log entries are historical checkpoints.
 
-## Phase 0 — Foundations and decisions (documentation, now)
+## Phase 0 — Research, requirements and architecture
 
-**Deliverables:** this document set; conventions (REP-103/105, SemVer, lifecycle contract); repo layout
-(platform vs robot packages); dependency compatibility matrix skeleton.
+**Objective:** establish requirements, evidence discipline, interface boundaries, and a modular platform architecture.
 
-**Acceptance:** owner approves PRODUCT_REQUIREMENTS + ADR set; `check_docs.py` clean.
-**Prerequisites:** none. **Status:** in progress.
+**Status:** Baseline established. Research, architecture decision records, product requirements, hardware/interface specifications, and source registers are maintained under `docs/`. Requirements and design documents remain living specifications; a design statement is not proof of implementation.
 
-## Phase 1 — Decision gates (blocking all code)
+## Phase 1 — Platform decisions and compatibility gates
 
-| Gate | Content | Exit evidence |
+| Gate | Current status | Remaining evidence |
 |---|---|---|
-| G-A | Compute BSP supports Ubuntu 26.04 (or RT-capable container host) | Vendor image/docs |
-| G-B | Lyrical driver availability for chosen LiDAR/IMU/drive/camera shortlist | rosdistro/vendor check per part |
-| G-C | One-week Lyrical+Jetty spike: diff_drive + Nav2 (MPPI/Smac/CollisionMonitor/Docking) + slam_toolbox | Spike report with issues list |
-| G-D | Re-verify ros2_control static-hardware claims on Lyrical docs | Doc citations |
-| G-E | `vda5050_core` v3.0 capability assessment | Evaluation note |
-| G-F | Floor survey: μ, Crr, roughness, joints, slopes; wheel derating from supplier | Measured dataset |
+| G-A — compute BSP and ROS distribution | **Decided:** ROS 2 Jazzy on Ubuntu 24.04 is the maintained baseline | Revisit only when the compute BSP or support window changes |
+| G-B — driver availability | Jazzy baseline checked; candidate drivers identified | Final component selection and physical driver tests |
+| G-C — integration spike | ROS 2 Jazzy integration spike passes in CI | Local host may still require a compatible Linux/ROS environment |
+| G-D — ros2_control compatibility | Jazzy API selected and used by the current build | Reassess before changing ROS distribution |
+| G-E — VDA 5050 v3 support | Thin JSON/MQTT gateway implemented as a prototype | Live-master interoperability and full semantics |
+| G-F — floor and wheel data | **Open** | Site measurements and supplier derating data |
 
-**Exit:** distribution pinned (Lyrical or Jazzy fallback), Gazebo release pinned, dependency matrix v1,
-component shortlist narrowed to a buyable set.
+## Phase 2 — Platform skeleton and hardware abstraction
 
-## Phase 2 — Platform skeleton (software modularity, first)
+**Objective:** provide a ROS-native platform boundary, repeatable configuration generation, and testable software/hardware interfaces.
 
-**Deliverables:** colcon workspace; interface packages (Valtoryn msg/srv/action: chassis contract,
-manifest schema v1, facility-model types); config schema + generator producing URDF/launch/params for a
-differential-drive robot; mock + Gazebo backends; lifecycle supervisor; diagnostics plumbing;
-CI (unit + launch_testing + headless Gazebo smoke).
+**Status:** Core software and CI coverage are implemented. The repository contains Valtoryn interfaces, a differential-drive `ros2_control` plugin, lifecycle-supervision logic, task behavior-tree nodes, robot configuration/manifests, URDF/launch/parameter generation, and mock/Gazebo backends.
 
-**Current status:** In progress.
-- Core interface packages (`valtoryn_interfaces`), task BT skeleton (`valtoryn_task_bt`), differential-drive hardware interface (`valtoryn_diff_drive`), and subsystem lifecycle supervisor (`valtoryn_lifecycle`) created.
-- Declarative backend mapping (`mock`, `gazebo`, `physical`) added to robot config schema and generators.
-- Fail-closed physical safety boundary enforced in hardware component.
-- Kinematics verification tool (`simulate_kinematics.py`) with curvature preservation implemented.
-- Reproducible integration spike runner (`run_spike.py`) created with honest preflight environment detection.
-- Unit test suite expanded to 49 passing tests.
+**Verified:** static/configuration checks, offline unit tests, ROS 2 Jazzy workspace build, integration spike, and Gazebo-related builds in CI.
 
-**Acceptance:** one robot config builds and runs in Gazebo and in mock; `ros2 control` list shows the
-chassis; generated files reproducible; CI green.
-**Prerequisites:** Phase 1 gates C, D.
+**Remaining:** complete hardware-specific adapters and validation. The physical drive path is not operational: the drive daemon currently instantiates virtual CiA 402 drives only, and SocketCAN is an incomplete transport scaffold. See [Hardware abstraction](../architecture/HARDWARE_ABSTRACTION.md) and issue [#18](https://github.com/valtoryn/warehouse-robotics/issues/18).
 
-## Phase 3 — Autonomy on the reference robot (simulation)
+## Phase 3 — Single-robot autonomy in simulation
 
-**Deliverables:** Nav2 bring-up (Smac planner + Regulated Pure Pursuit + Collision Monitor + Docking stub); SLAM Toolbox map
-build + AMCL localisation in the authored warehouse world (`worlds/warehouse.sdf`); 2D LiDAR module integration
-(`com.valtoryn.sensor.lidar_2d`); warehouse task BT library (`valtoryn_task_bt`) with C++ action clients and explicit
-material-handling stubs; automated physics-based scenario test suite (`tests/test_ros_navigation.py`, `tools/run_scenarios.py`).
+**Objective:** demonstrate the reference robot's sensing, localization, navigation, and task orchestration in the authored warehouse digital twin.
 
-**Status:** Completed & Verified (Phase 3 closure milestone: 100% verified physics-based autonomous simulation across 3 consecutive repetition runs in CI Run #53 [42820455684]).
-- Authored warehouse world (`worlds/warehouse.sdf`) with storage racks, aisles, intersections, pick/drop stations, static pallet stacks, and moving obstacle.
-- Simulation bringup package (`valtoryn_bringup`) orchestrating Gazebo Harmonic, `ros_gz_bridge`, controller spawners, and Nav2 navigation.
-- C++ BT action nodes for `NavigateToPose`, `DockRobotStub`, `PayloadPickStub`, and `PayloadDropStub` (failing closed with explicit errors to honestly communicate that physical hardware is not installed).
-- Automated scenario runner executing straight corridor, 90-degree turn, static obstacle avoidance, dynamic obstacle detection, and multi-station route missions.
-- Multi-run scenario verification (`--runs 3`) with robot and obstacle pose reset between repetitions.
-- Acceptance criteria fully achieved: 30/30 navigation tests passing repeatably across 3 consecutive runs with < 0.40m pose error, zero false-positive mission completions, and full CI green on ROS 2 Jazzy / Gazebo Harmonic.
+**Status:** Simulation scope completed and exercised in CI. The stack includes Gazebo Harmonic, `ros_gz`, `gz_ros2_control`, simulated LiDAR, Nav2, localization/SLAM configuration, and BehaviorTree.CPP navigation actions. CI executes the scenario suite, including corridor navigation, turning, static/dynamic obstacle response, and waypoint missions.
 
-**Acceptance:** repeated simulated missions meet scenario pass criteria at E1 evidence; run-to-run spread
-reported; no safety claims made.
-**Prerequisites:** Phase 2; SIM-1/2/3 checks done.
+Docking and physical payload pick/drop remain explicit fail-closed stubs. The simulation does not prove their functionality.
 
-## Phase 4 — Fleet and facility layer (simulation)
+## Phase 4 — Facility and fleet software
 
-**Deliverables:** internal facility model + exporters (LIF, RMF graph, Nav2 GeoJSON); minimal reservation/
-queue baseline coordinator; capability-matching dispatch (default-deny); VDA 5050 v3 robot-side gateway
-(via `vda5050_core` or thin build); task/order lifecycle with idempotency + NEEDS_VERIFICATION; WMS-facing
-API skeleton.
+**Objective:** add a shared facility model, capability-based dispatch, traffic reservations, multi-robot coordination, external order surfaces, and integration hooks.
 
-**Status:** Effectively complete pending external validation. The software layer is implemented in
-`src/valtoryn_facility/`
-(`facility_model`, `exporters`, `dispatch`, `coordinator`, `sim`, `api`) over the validated reference
-facility `facilities/warehouse_ref.yaml`, with `tools/check_facility.py`, `tools/run_fleet_sim.py` and
-`tools/serve_fleet_api.py` in the repository and 200+ unit tests across `tests/` (facility, API,
-VDA 5050 codecs, MQTT gateway, dispatch, persistence). Completed: facility model and schema, LIF / RMF graph / Nav2 GeoJSON / VDA 5050
-order exporters, default-deny capability dispatch, whole-route reservation queueing, idempotent order
-lifecycle with `NEEDS_VERIFICATION`, two-robot coordination in a deterministic software simulation
-(including simulated comms loss), a WMS-facing order API skeleton (stdlib HTTP service with
-idempotent intake, query, verification and robot gateway callbacks), and a coordinator throughput
-benchmark (`tools/benchmark_fleet.py`, five workloads, measured numbers recorded in
-`FACILITY_AND_FLEET_LAYER.md` section 8), a charging model (idle low-battery robots reserve a
-route to a `charging_station` asset, dock and recharge via `coordinator.tick` until a hysteresis
-resume threshold; low-battery and charging-only denials are retryable when chargers exist),
-restart-safe order state (`state_io.py` + `OrderService(state_path=...)` +
-`serve_fleet_api.py --state-file`), two-robot Gazebo Harmonic bring-up with the facility layer
-wired in (`tools/fleet_ros_bridge.py` — coordinator orders execute as Nav2 goals on both robots,
-verified COMPLETED in CI run 46878665710), real robot telemetry into the coordinator (odom →
-battery drain, VDA 5050 v3 `vehicleState` on `/fleet/<id>/state`, verified in CI run 47009163579),
-the VDA 5050 v3 MQTT gateway (`vda_mqtt.py`, gate G-E thin build), and order API hardening
-(bearer-token auth, TLS, per-client rate limiting). Not yet done: RMF/LIF export verification
-against upstream tools, VDA live-master interop, authorisation scopes, replication, real-WMS
-contract validation, charger contention and battery-swap fidelity, and throughput
-characterisation beyond one host and one closed-loop scenario.
+**Status:** Software scope is implemented and exercised in CI:
+- Versioned internal facility graph, zones, assets, validation, and route-cost calculation.
+- Nav2 GeoJSON round-trip and structural RMF/LIF exports.
+- Capability dispatch with default-deny behavior.
+- Whole-route reservation/queue coordinator, order lifecycle, idempotency, ambiguous-outcome verification, charging, and simulated store-and-forward behavior.
+- Deterministic software fleet simulation.
+- ROS fleet bridge and two-robot Gazebo/Nav2 bring-up check.
+- HTTP order API with optional bearer-token authentication, TLS, rate limiting, audit logging, and optional atomic JSON persistence.
+- VDA 5050 v3 JSON/state builders and a thin pluggable MQTT gateway.
 
-See [FACILITY_AND_FLEET_LAYER.md](../architecture/FACILITY_AND_FLEET_LAYER.md).
+**Remaining:** live VDA 5050 master interoperability; upstream RMF/LIF import validation; real WMS contract validation; production-grade persistence, authorization scopes and deployment hardening; multi-host throughput; richer horizon/action semantics; and physical fleet testing.
 
-**Acceptance:** two simulated robots complete coordinated missions; order survives simulated comms loss
-(released base completes); gateway passes spec-conformance checks; exports round-trip.
-**Acceptance status:** substantially met — two simulated robots complete coordinated missions in
-Gazebo Harmonic *and* in the software simulation, an order survives simulated comms loss, Nav2
-GeoJSON exports round-trip, the order API contract is covered end to end over loopback HTTP with
-optional auth/TLS/rate-limiting and survives a service restart, the closed-loop fleet benchmark
-completes all submitted orders (charging model) with zero reservation violations, coordinator
-throughput under a closed loop is measured for one host, real odometry feeds battery drain and
-VDA 5050 v3 `vehicleState` documents are published per robot in the Gazebo check, and the VDA
-5050 v3 MQTT gateway exists with schema-validated codecs. Still outstanding for formal closure:
-RMF/LIF verification against upstream tools, VDA live-master interop, and multi-host throughput —
-all external-infrastructure items, not code gaps.
-**Prerequisites:** Phase 3; G-E.
+See [Facility and fleet layer](../architecture/FACILITY_AND_FLEET_LAYER.md).
 
-## Phase 5 — Hardware bring-up (first physical robot)
+## Phase 5 — First physical robot
 
-**Deliverables:** real hardware backend for the same config; motor/drive integration (CiA 402 or CAN-FD per
-decision); encoder/IMU integration; safety-domain interface (read-only state); HIL rig for control loop;
-commissioning calibration (UMBmark, Allan variance, parameter registry population).
+**Objective:** complete the physical drive, sensing, power, compute, and independent safety interfaces, then collect component-level evidence.
 
-**Acceptance:** sim↔real interface parity demonstrated; HIL loop stable; first E2 component data collected
-(motor, IMU, battery); safety state consumed correctly.
-**Prerequisites:** Phases 2–4; hardware procurement; safety-domain definition (HA-6).
+**Software work present:** CiA 402 codec and virtual-drive model; drive daemon and TCP protocol; C++ `ros2_control` daemon client; software HIL runner; parameter registry; safety-gate decision core and ROS adapter.
 
-## Phase 6 — Validation campaign and second variant
+**Not yet achieved:** physical CAN bench validation, real IMU driver/Allan variance, physical safety-domain channel, real-drive HIL, and E2 component measurements. The physical CAN path is blocked until a physical CiA 402 drive adapter and SocketCAN receive/dispatch are implemented and validated.
 
-**Deliverables:** E3 vehicle validation (ground truth, payload series, floor types); E4 site pilot; second
-robot variant built from config only (different sensor set) with measured non-config edit count (R02 P2
-target: zero beyond new modules); manifest C3 verification live; VDA factsheet export.
+Tracked work: [#18](https://github.com/valtoryn/warehouse-robotics/issues/18), [#19](https://github.com/valtoryn/warehouse-robotics/issues/19), and [#20](https://github.com/valtoryn/warehouse-robotics/issues/20).
 
-**Acceptance:** F-dimension thresholds set from measured data for validated domain; variant 2 requires no
-platform code changes; all results carry correct evidence labels.
+## Phase 6 — Physical validation and second variant
 
-**Status (software scope):** variant 2 (`config/robots/ref-amr-diff-v2.yaml`,
-dual-LiDAR sensor set) is config-only — zero platform-code edits, enforced by
-`tests/test_phase6.py`; `tools/check_identity.py` implements gate C3
-fail-closed identity verification with a labelled simulation mock;
-`vehicle_factsheet` + `tools/export_factsheet.py` export VDA 5050-aligned
-vehicle factsheets; `tools/eval_run.py` computes E3 metrics (pose/velocity
-error, payload sensitivity, per-floor grouping) with mandatory E0–E4 evidence
-labels. E4 site pilot protocol and evidence gate are specified in
-[SITE_PILOT.md](SITE_PILOT.md) with `tools/site_pilot_eval.py` (fail-closed E4
-label: refuses a simulation log in the site slot and demands the ISO 3691-4
-safety-case reference). Remaining acceptance items — measured F-dimension
-thresholds, executing the E4 pilot with site data, physical E3 runs — are
-hardware/site-gated (issues #21+).
-**Prerequisites:** Phase 5; site access; ISO 3691-4 safety-case workstream output for deployment claims.
+**Software scope present:** a second dual-LiDAR robot variant configured without platform source changes; C3 identity-check tooling with simulation evidence labels; VDA-aligned vehicle factsheet export; E3 metric evaluation tooling; E4 site-pilot protocol and fail-closed site-vs-simulation evaluation tooling.
 
-## Phase 7 — Modularity expansion (progressive)
+**Not yet achieved:** physical E3 vehicle data, an executed E4 site pilot, measured F-dimension thresholds, site agreement, and the required safety-case inputs. Software tooling does not constitute site or physical evidence.
 
-**Deliverables:** second chassis/locomotion module (omnidirectional or steered per market need); electrical
-module-ID format for Valtoryn-designed parts; warm/hot reconfiguration tiers for non-safety payloads;
-mechanical module interface spec v1 (payload deck standard); optional Open-RMF backend adapter if G
-supports it.
+Tracked work: [#21](https://github.com/valtoryn/warehouse-robotics/issues/21), [#22](https://github.com/valtoryn/warehouse-robotics/issues/22), and [#23](https://github.com/valtoryn/warehouse-robotics/issues/23).
 
-**Acceptance:** new locomotion type runs unmodified platform code; mechanical swap procedure documented and
-tested; safety re-validation gate (C5) exercised in a real config change.
-**Prerequisites:** Phase 6; safety workstream sign-off for any motion-path module change.
+## Phase 7 — Modularity expansion
 
-## Dependency map (critical path)
+**Objective:** expand beyond the reference differential-drive chassis, formalize mechanical/electrical module interfaces, and implement controlled reconfiguration for non-safety modules.
 
-``
-Gates A–F ──► P2 skeleton ──► P3 autonomy(sim) ──► P4 fleet(sim)
-                                    │                    │
-                                    └────► P5 hardware ◄──┘
-                                              │
-                                    P6 validation + variant 2
-                                              │
-                                    P7 expansion (omni/mech)
-```
+**Status:** Planned. No claim of omnidirectional, swerve, hot-swap, or general mechanical modularity is made today.
 
-Parallel tracks (not on critical path): WMS API design; operator UI; OTA/update mechanics; third-party
-driver evaluations; safety-case documentation (owned by safety workstream, gates physical deployment).
+## Current engineering priorities
 
-## Explicitly not in this roadmap
+1. Complete and bench-validate the physical drive path before describing it as a usable hardware backend.
+2. Define and validate the independent safety-domain channel with the safety workstream; preserve degraded/deny semantics across software interfaces without treating ROS as the protective function.
+3. Integrate a real IMU and collect measured calibration data.
+4. Execute physical E3 validation with traceable ground truth, payload and floor coverage.
+5. Only after prerequisite evidence exists, execute the bounded E4 site pilot.
+6. Close external interoperability gaps (VDA 5050 master, RMF/LIF upstream tools, and WMS contract).
 
-- No claim of physical validation, safety certification, or production readiness at any phase.
-- No ROS 2 platform implementation in this milestone — this roadmap is the blueprint future implementation follows.
+## Explicit non-goals and release constraints
+
+- No physical validation, safety certification, or production-readiness claim without traceable evidence.
+- No safety-rated stop path implemented through ROS.
+- No claim that simulation, mock hardware, or software HIL substitutes for physical testing.
+- No general-purpose runtime hot-plug or hot-reconfiguration of motion/safety modules.
+- No public release should imply supported hardware until the hardware compatibility and safety evidence have been reviewed.
+

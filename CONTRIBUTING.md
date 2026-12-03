@@ -1,57 +1,71 @@
-# Contributing to Valtoryn Warehouse Robotics
+# Contributing
 
-Thank you for your interest. The project is in an early research and architecture phase, so most contributions are
-currently documentation, research review and architecture feedback.
+Thank you for considering a contribution to Valtoryn Warehouse Robotics. Contributions are welcome through issues and pull requests. The repository is an active engineering prototype; the [implementation status](docs/engineering/IMPLEMENTATION_STATUS.md) is the current reference for what exists and what remains unvalidated.
 
-Project decisions are made by the repository owner. Access, roles and repository permissions are managed only by the
-owner; contributions are made through forks and pull requests or through issues.
+## Development baseline
 
-## Ground rules
+The maintained CI baseline is ROS 2 Jazzy on Ubuntu 24.04 with Gazebo Harmonic. The static/offline checks use Python 3.12 in CI. ROS/Gazebo integration work should be tested in the same supported environment where possible.
 
-- Be accurate before being impressive. Do not describe a feature as implemented when it is only proposed, and do not
-  describe something as tested on hardware when it was only simulated.
-- Do not invent sources, specifications, benchmarks or results. If something is unknown, say it is unresolved.
-- Do not include secrets, credentials, personal data or files you do not have the right to publish.
-- Contributions are accepted under the project licence, [Apache License 2.0](LICENSE) (section 5 of the licence
-  applies to contributions you intentionally submit).
-- Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
-- Authorship metadata must be truthful: commit under your own identity, and do not fabricate or alter author,
-  committer or timestamp information.
+Before making a change:
 
-## Documentation evidence standard
+1. Read the relevant architecture specification and the implementation-status document.
+2. Check open issues and recent commits so work does not duplicate or contradict an active change.
+3. Keep changes focused. Record a significant dependency or architecture change in an ADR before introducing it.
+4. Do not represent simulation, mock, or generated evidence as physical validation.
 
-Technical documents under `docs/` use these inline tags:
+## Local validation
 
-| Tag | Meaning |
-|---|---|
-| **[FACT]** | Established by a cited source that you actually read; followed by a source ID such as `[R03-S07]` |
-| **[CALC]** | Derived by a calculation shown in the document, with each input's provenance |
-| **[EST]** | Engineering estimate or assumption, with its basis |
-| **[REC]** | Recommendation or proposal (engineering judgement, not established fact) |
-| **[UNRESOLVED]** | Could not be established; say what would resolve it |
-
-Every research source is recorded in the Sources table of its research document (title, organisation, URL,
-publication or revision date, access date, and what it supports). Cite only sources you opened and read. For paywalled
-standards, cite only what is publicly visible and say the full text was not inspected.
-
-## Before opening a pull request
+For documentation, configuration, facility, and Python changes, run the applicable checks:
 
 ```bash
 python tools/check_docs.py
+python tools/check_config.py
+python tools/check_interfaces.py
+python tools/check_facility.py
+python tools/run_fleet_sim.py
+python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-The checker validates relative links and heading anchors, verifies that every cited source ID has a Sources-table
-row, and checks research-document structure. `python tools/check_docs.py --external` additionally checks that source
-URLs respond (some sites block automated clients; those are reported as warnings to verify by hand).
+For ROS 2 and simulation changes, also build the workspace with `colcon build` in a sourced ROS 2 Jazzy environment and run the relevant integration tool, such as `tools/run_spike.py`, `tools/run_scenarios.py`, or `tools/run_multi_robot_check.py`. State exactly which commands ran and where. Do not say a check passed if it was not executed.
 
-## Commits
+## Pull request expectations
 
-- One logical, completed change per commit, with a message describing the actual change
-  (for example `research: compare robotics simulation frameworks`).
-- Do not rewrite history that has been pushed. Correct mistakes with a new commit.
+A pull request should:
 
-## Safety
+- Explain the user-visible or engineering problem and the chosen approach.
+- Identify affected packages, interfaces, configuration, documentation, and compatibility assumptions.
+- Include tests for changed behavior and regression coverage for fixed defects.
+- Include a concise validation record with commands, environment, and results.
+- Call out unresolved risks, skipped tests, hardware dependencies, and evidence limitations.
+- Update the implementation-status and related documents when implementation or validation status changes.
 
-This project is not safety-certified. Do not contribute text that implies a component, configuration or software
-module is safe for use around people unless a referenced, qualified assessment supports it. See
-[SECURITY.md](SECURITY.md).
+Use descriptive titles and conventional, scoped commits (for example, `fix(drive): reject non-finite wheel commands`). Keep the PR focused; avoid unrelated formatting or generated artifacts.
+
+## Evidence and safety rules
+
+| Label | Meaning |
+|---|---|
+| `[FACT]` | Supported by a source that was actually opened and read |
+| `[CALC]` | Derived calculation with formula and input provenance |
+| `[EST]` | Engineering estimate or assumption with its basis |
+| `[REC]` | Recommendation or proposal, not an established fact |
+| `[UNRESOLVED]` | Not established; state what would resolve it |
+
+Distinguish **implemented**, **build-tested**, **simulated**, and **physically validated**. E0–E4 engineering evidence and L0–L4 safety evidence are separate. A passing simulation test is never physical validation or safety certification.
+
+Do not claim that a component is safe around people, that a safety function is implemented, or that a physical robot was tested unless traceable evidence supports that exact statement. The docking and material-handling stubs are intentionally fail-closed. Do not make them return success merely to obtain a green simulation.
+
+## Repository integrity
+
+- Never fabricate authorship, commits, timestamps, test results, benchmarks, sources, or hardware measurements.
+- Do not add bots or AI tools as contributors, commit co-authors, or repository members.
+- Do not manipulate Git author or committer metadata.
+- Never rewrite published history or force-push shared branches.
+- Never commit credentials, tokens, private data, temporary files, or unrelated artifacts.
+- Follow the [Code of Conduct](CODE_OF_CONDUCT.md) and the [Security Policy](SECURITY.md).
+
+## Documentation
+
+Technical sources belong under `docs/` in the appropriate research, architecture, engineering, or references directory. Cite only sources actually inspected. Record title, organization, URL, revision/publication date when available, access date, and the claim the source supports. For paywalled standards, state that the full text was not inspected unless it was.
+
+Run `python tools/check_docs.py` before opening a documentation PR. It checks internal links, anchors, source IDs, and document structure.

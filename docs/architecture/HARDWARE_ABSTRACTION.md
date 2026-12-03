@@ -1,6 +1,6 @@
 # Hardware abstraction — Valtoryn platform
 
-> **Status:** Proposed specification. Nothing is implemented.
+> **Status:** Architecture specification with partial software implementation. Mock/Gazebo interfaces, the C++ ROS hardware plugin, a virtual CiA 402 model and a TCP drive client exist. The physical SocketCAN/CiA 402 backend is not operational; do not infer physical readiness from generated URDF or a successful virtual-drive test. See [IMPLEMENTATION_STATUS.md](../engineering/IMPLEMENTATION_STATUS.md).
 > **Basis:** R02 §3.2/§5, R03 §15, R04 §2.2, R05 §5.1, R08 §4.
 
 ## 1. Boundary definition
@@ -114,15 +114,16 @@ Every backend (real, Gazebo, mock, HIL) must implement the same interface set fo
 | Plugin mapping in URDF generator | `mock`: `<plugin>valtoryn_diff_drive/DiffDriveHardware</plugin>` with `mock_hardware: true`.<br>`gazebo`: `<plugin>gz_ros2_control/GazeboSimSystem</plugin>` with `<gazebo>` system plugin.<br>`physical`: `<plugin>valtoryn_diff_drive/DiffDriveHardware</plugin>` with `mock_hardware: false` + `drive_daemon_url` (ADR-014: thin TCP client of the Valtoryn drive daemon, which owns the CAN bus). |
 | Same command/state interface names, types, units, limits | Limits enforced identically (mock may relax for testability, declared in config) |
 | Same lifecycle semantics | configure→activate→read/write→deactivate→cleanup; error→FINALIZED |
-| Fail-closed physical safety | Physical mode connects to the drive daemon and runs the CiA 402 enable sequence on activate; connect/enable/protocol failures and drive fault flags return `CallbackReturn::ERROR` / `return_type::ERROR` — no fabricated motion. Without `drive_daemon_url` physical mode still fails closed at configure. |
+| Physical backend availability | The C++ plugin contains a TCP daemon client and fails closed on connection/protocol/fault errors. However, the daemon currently constructs virtual drives only and rejects SocketCAN; a physical CiA 402 node adapter and SocketCAN receive/dispatch are not implemented. **Physical motion is unavailable.** |
 | Same diagnostics topics | Simulator reports simulated faults through the same path |
 | Determinism label | Real: physical; sim: statistical (N-run gates per R05 §5.7) |
 
-Mock hardware (`valtoryn_diff_drive/DiffDriveHardware` with loopback) enables controller and launch testing without
-hardware; it is the default backend for CI unit and integration tiers. Gazebo physics simulation is supported via
-the standard `gz_ros2_control` system plugin. The physical backend (Phase 5, ADR-014) delegates the CAN bus to the
-`valtoryn_drive` daemon (`socketcan:` or `virtual:` bus) and exchanges joint commands/state over a localhost
-JSON-lines TCP endpoint; `tools/run_hil_check.py` exercises the identical path against virtual CiA 402 drives.
+Mock hardware (`valtoryn_diff_drive/DiffDriveHardware`) supports software controller/launch testing, and Gazebo
+physics simulation uses the standard `gz_ros2_control` system plugin. The C++ hardware component also contains a
+TCP JSON-lines client for the Valtoryn drive daemon. At present that daemon creates `VirtualCiA402Drive` objects
+only; its SocketCAN bus scaffold is not connected to a physical CiA 402 drive implementation. The daemon now
+rejects SocketCAN requests explicitly. Therefore the TCP path and `tools/run_hil_check.py` demonstrate software
+interface behavior against virtual drives only. They are not a usable physical backend or physical HIL result.
 
 ## 9. Error handling contract
 
@@ -144,3 +145,18 @@ JSON-lines TCP endpoint; `tools/run_hil_check.py` exercises the identical path a
 | HA-4 | CiA 402 conformance of chosen drives; `ros2_canopen` maturity | Unresolved (R03 #14) |
 | HA-5 | MCU↔compute link choice (CAN vs Ethernet) and protocol | Open — decide with compute selection |
 | HA-6 | Safety-state channel physical/electrical definition | Owned by safety case workstream (R08 programme) |
+
+
+## 11. Current implementation status and hardware gate
+
+The current verified backends are mock/software and Gazebo. The software drive model speaks the repository's CiA 402-like virtual protocol on an in-process bus. The ROS 2 hardware plugin can use a TCP client to exchange joint state/commands with that daemon, and the software HIL runner checks interface parity against the generated physical-backend URDF.
+
+The real hardware path is still blocked:
+
+1. `SocketCanBus.subscribe()` is not implemented for the drive-node callback interface.
+2. `DriveDaemon` currently constructs `VirtualCiA402Drive` instances and has no physical CiA 402 drive node adapter.
+3. No physical CAN bench result is present.
+
+A request to start the current daemon on `socketcan:IFACE` is rejected. This is intentional fail-closed behavior; it avoids making a virtual drive model appear to be a real motor adapter. Issue [#18](https://github.com/valtoryn/warehouse-robotics/issues/18) tracks the physical CAN path and bench validation. Do not connect real motors or claim a physical backend until that issue is resolved with code and evidence.
+
+The independent safety-domain boundary remains outside ROS. The repository's safety-gate code does not implement protective functions, STO, emergency-stop circuits, or safety certification.

@@ -1,71 +1,75 @@
 # Valtoryn Warehouse Robotics
 
-[![checks-and-ros-build](https://github.com/panditbhavik15/warehouse-robotics/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/panditbhavik15/warehouse-robotics/actions/workflows/checks.yml)
+[![checks-and-ros-build](https://github.com/valtoryn/warehouse-robotics/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/valtoryn/warehouse-robotics/actions/workflows/checks.yml)
 
-An open-source effort to build a **fully modular autonomous warehouse robotics platform**: one software platform
-that can run on different robot chassis, locomotion types, sensor sets and payload modules, from simulation through
-hardware-in-the-loop to physical deployment.
+Valtoryn Warehouse Robotics is an open engineering project for a modular autonomous warehouse robotics platform. The long-term objective is one reusable software platform that can support different chassis, locomotion systems, sensor configurations, and payload modules.
 
-> **Project status: research, architecture, declarative tooling, Phase 2 platform packages, Phase 3 simulation, and a
-> Phase 4 facility/fleet software layer.**
-> The repository contains research, architecture, and engineering specifications, declarative configuration tooling
-> (`schemas/`, `config/`, `modules/`, `tools/`), platform packages (`valtoryn_interfaces`, `valtoryn_diff_drive`,
-> `valtoryn_lifecycle`, `valtoryn_task_bt`, `valtoryn_bringup`), an authored warehouse digital twin (`worlds/warehouse.sdf`),
-> Nav2 navigation and SLAM configurations, and a fleet layer (`valtoryn_facility`: internal facility model with LIF /
-> RMF / Nav2 GeoJSON / VDA 5050 order exporters, default-deny capability dispatch, a reservation/queue coordinator
-> verified by a deterministic two-robot coordination simulation, and a WMS-facing order API skeleton served over
-> standard-library HTTP).
-> Platform software components are validated by unit test suites offline and by automated ROS 2 Jazzy and
-> Gazebo Harmonic integration suites in CI.
-> No capability has been physically validated on hardware. Nothing here is safety-rated or certified for use around people.
+> **Project status — 3 December 2026:** substantial ROS 2 and fleet software is implemented, and the reference warehouse has a passing Gazebo Harmonic/Nav2 two-robot simulation in CI. The repository is still a research and engineering prototype. It has no demonstrated physical robot validation, no safety certification, and no production deployment claim.
 
-## Vision
+## What is in the repository
 
-The long-term direction (a statement of intent, not of current capability):
+- **Configuration and modularity:** versioned robot configurations, module manifests, JSON schemas, and generators for URDF, launch files, and parameters.
+- **ROS 2 platform:** interface packages, a differential-drive `ros2_control` component, lifecycle-supervision logic, behavior-tree task execution, and bring-up packages.
+- **Autonomy simulation:** an authored warehouse world in Gazebo Harmonic, Nav2 navigation, localization/SLAM configuration, obstacle scenarios, and repeatable CI tests.
+- **Fleet intelligence:** an internal versioned facility graph, route planning, capability-based dispatch, lane/node reservations, charging behavior, order lifecycle management, and a deterministic software fleet simulator.
+- **Multi-robot simulation:** a ROS fleet bridge connecting the facility coordinator to two namespaced Nav2 robots in Gazebo.
+- **Order integration:** a standard-library HTTP API with idempotency, optional bearer-token authentication, TLS, rate limiting, audit logging, and optional restart-safe JSON state persistence.
+- **External fleet integration:** VDA 5050 v3 JSON exporters and a thin MQTT gateway. Live-master interoperability and full horizon execution are not yet demonstrated.
+- **Drive development:** a CiA 402 codec, virtual CAN bus and virtual drive model, TCP drive daemon, and C++ ROS hardware client.
 
-- Multiple robot chassis and locomotion configurations (not only differential drive).
-- Interchangeable hardware and sensor modules; modular payload and actuator systems.
-- Hardware abstraction and standardised, versioned interfaces.
-- Autonomous perception, localisation, mapping, navigation and control.
-- Physics-based simulation and digital twins as a validation environment (simulation is not the product).
-- Warehouse task execution, material handling and multi-robot fleet coordination.
-- Hardware-in-the-loop testing and physical deployment.
+See the [implementation status](docs/engineering/IMPLEMENTATION_STATUS.md) for the component-by-component evidence, current limitations, and open work.
 
-The first planned reference implementation is a modular **differential-drive AMR**. Software modularity comes first;
-mechanical modularity is to be introduced progressively.
+## Verification
 
-## Evidence levels used throughout this repository
+The latest recorded CI run on 3 December 2026 is [run 47046295023](https://github.com/valtoryn/warehouse-robotics/actions/runs/47046295023). All three jobs passed:
 
-Documents distinguish six states and never describe a capability at a higher level than the evidence supports:
+1. Static checks, configuration/interface validation, offline unit tests, fleet software simulation and API smoke tests.
+2. ROS 2 Jazzy workspace build and integration spike.
+3. Gazebo Harmonic/Nav2 scenario verification and a two-robot fleet bring-up check.
 
-| Level | Meaning |
-|---|---|
-| Confirmed requirement | Stated by the project owner or derived from a cited external requirement |
-| Proposed architecture | A design recommendation in the documentation |
-| Implemented | Code exists in this repository and is covered by automated unit/static tests |
-| Compiled | Code has been built into binary artifacts under the target ROS toolchain |
-| Simulated | Behaviour demonstrated under a physics-based simulator (e.g. Gazebo Sim) |
-| Physically validated | Behaviour demonstrated on real physical hardware, with recorded evidence |
+CI results apply to the tested software revision and environment. They are not evidence of physical robot performance or safety.
 
-Currently, platform configuration tooling, kinematics models, interface packages, hardware abstraction components, lifecycle supervisor logic, Gazebo Harmonic simulation, Nav2 navigation packages, and the facility/fleet software layer are at the *Implemented* level locally and verified under *Compiled* and *Simulated* (E0/E1) levels in the continuous integration environment (ROS 2 Jazzy Jalisco on Ubuntu 24.04 LTS with Gazebo Harmonic). Fleet coordination is verified in a deterministic software simulation of two robots over the facility route graph, not in the Gazebo twin, and multi-robot Gazebo bring-up remains open work. The order API is verified only as a local software contract over loopback HTTP: it has no authentication, TLS or persistence, and it has not been tested against a real WMS. Coordinator throughput is measured by `tools/benchmark_fleet.py` on one host; the numbers and their caveats are recorded in [FACILITY_AND_FLEET_LAYER.md](docs/architecture/FACILITY_AND_FLEET_LAYER.md) section 8 and are not a prediction of fleet performance. No capability is at the *Physically validated* level.
+## Important hardware and safety limitations
+
+**Do not use this repository as a production or safety-rated robot controller.**
+
+The current drive daemon supports its virtual CAN bus and virtual CiA 402 drives. The physical SocketCAN/CiA 402 adapter is not implemented end-to-end; the daemon rejects SocketCAN requests rather than pretending that virtual drive objects are physical drives. The C++ ROS hardware plugin's daemon client does not change that limitation.
+
+The safety-gate code is software-side groundwork only. It does not replace an independent safety controller, protective scanner, emergency-stop circuit, STO, risk assessment, or qualified conformity assessment. The behavior-tree docking and payload pick/drop nodes intentionally fail closed because the corresponding physical mechanisms have not been implemented and validated.
+
+Robot geometry, drivetrain parameters, and component choices include estimates and recommendations. They must not be treated as measured specifications.
 
 ## Repository guide
 
 | Document | Purpose |
 |---|---|
-| [CLAUDE.md](CLAUDE.md) | Permanent project rules for AI-assisted sessions (attribution, integrity, publishing) |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute, and the evidence standards for documentation |
-| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community standards (Contributor Covenant 2.1) |
-| [SECURITY.md](SECURITY.md) | Security and safety-disclaimer policy |
-| [CITATION.cff](CITATION.cff) | How to cite this project |
-| [FACILITY_AND_FLEET_LAYER.md](docs/architecture/FACILITY_AND_FLEET_LAYER.md) | Facility model, exporters, dispatch and coordination baseline, and what is still open |
-| [LICENSE](LICENSE) | Apache License 2.0 |
-| [tools/check_docs.py](tools/check_docs.py) | Documentation checker: internal links, citation integrity, URL reachability |
+| [Implementation status](docs/engineering/IMPLEMENTATION_STATUS.md) | Authoritative current implementation and evidence summary |
+| [Development roadmap](docs/engineering/DEVELOPMENT_ROADMAP.md) | Phases, dependencies, acceptance criteria, and remaining work |
+| [Validation strategy](docs/engineering/VALIDATION_STRATEGY.md) | E0–E4 engineering evidence and separate L0–L4 safety evidence |
+| [Site pilot protocol](docs/engineering/SITE_PILOT.md) | Requirements and evidence gate for a future E4 site pilot |
+| [System architecture](docs/architecture/SYSTEM_ARCHITECTURE.md) | Platform layers and subsystem boundaries |
+| [Hardware abstraction](docs/architecture/HARDWARE_ABSTRACTION.md) | ROS 2 hardware boundary and backend status |
+| [Facility and fleet layer](docs/architecture/FACILITY_AND_FLEET_LAYER.md) | Facility model, dispatch, reservations, API, MQTT and simulation |
+| [Work progress](docs/WORK_PROGRESS.md) | Chronological engineering log; older entries are historical snapshots |
+| [Contributing](CONTRIBUTING.md) | Development workflow and evidence standards |
+| [Security policy](SECURITY.md) | Vulnerability reporting and safety disclaimer |
+| [License](LICENSE) | Apache License 2.0 |
 
-Research, architecture and engineering documents are added under `docs/` as each unit is completed and verified.
+## Local checks
+
+From the repository root:
+
+```bash
+python tools/check_docs.py
+python tools/check_config.py
+python tools/check_interfaces.py
+python tools/check_facility.py
+python tools/run_fleet_sim.py
+python -m unittest discover -s tests -p "test_*.py" -v
+```
+
+The ROS 2 Jazzy and Gazebo Harmonic integration suites require a compatible Linux environment with the project dependencies installed. The canonical automated path is the repository's GitHub Actions workflow.
 
 ## License
 
-Apache License 2.0 (see [LICENSE](LICENSE)), confirmed by the repository owner. It matches the licence used by the
-core ROS 2 ecosystem and includes an explicit patent grant. Third-party dependencies carry their own licences (for
-example, SLAM Toolbox is LGPL-2.1); a dependency-licence audit is still to be done before any release.
+Apache License 2.0. See [LICENSE](LICENSE). Third-party dependencies retain their own licenses; the dependency/license audit remains a release task.

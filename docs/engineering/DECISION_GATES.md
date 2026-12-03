@@ -1,7 +1,7 @@
 # Decision gates — Phase 1 evidence record
 
-> **Status:** Living record of Phase 1 gate evidence. Gates G-A..G-F block the distribution pin and
-> Phase 2 code per [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md#phase-1--decision-gates-blocking-all-code).
+> **Status:** Living record of Phase 1 decisions and remaining evidence. The ROS 2 Jazzy distribution pin and core software/simulation work have progressed; only the physical/site evidence below remains open.
+> Current roadmap: [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md#phase-1--platform-decisions-and-compatibility-gates).
 > Evidence tags per CLAUDE.md; this document records what was checked, when, and what remains open.
 > Last updated: 2026-11.
 
@@ -11,7 +11,7 @@
 |---|---|---|---|
 | G-A | Compute BSP supports Ubuntu 26.04 (Lyrical base) | **DECIDED — ROS 2 Jazzy Jalisco** | NVIDIA Jetson Orin Nano ships JetPack 7.2 on **Ubuntu 24.04** (Noble), not 26.04. **Decision (Phase 5 start): standardize on ROS 2 Jazzy Jalisco (LTS to May 2029) on Ubuntu 24.04 for both hardware and simulation** — see ADR-013. CI already builds `osrf/ros:jazzy-desktop`; `config/robots/ref-amr-diff-v1.yaml` pins `ros_distro: jazzy`. |
 | G-B | Driver availability for shortlist | **Verified for Jazzy; partially open for Lyrical** | LiDAR (`sllidar_ros2`/`rplidar_ros`) released on Jazzy and Lyrical. Safety scanner telemetry (`sick_safetyscanners2`) maintained on Jazzy (replacing stale `sicktoolbox` citation). Cameras (`realsense2_camera`, `orbbec_camera`, `depthai-ros`) released on Jazzy. IMU and motor drives use MCU/SocketCAN interfaces. |
-| G-C | Integration spike (diff_drive + Nav2 + Gazebo + ros_gz) | **Pending spike host** | Host environment is Windows 11 without running Linux/ROS 2/Gazebo; blocker recorded honestly. Containerized/CI test plan established. |
+| G-C | Integration spike (diff_drive + Nav2 + Gazebo + ros_gz) | **CI verified** | ROS 2 Jazzy integration spike and Gazebo Harmonic/Nav2 scenario workflow pass in CI. A local Windows host still needs a Linux/ROS environment to reproduce these runs directly. |
 | G-D | `ros2_control` static-hardware claims and API stability | **Verified with distro-specific API constraints** | Static hardware topology confirmed in both Jazzy and Lyrical. Jazzy uses stable `export_*_interfaces` / `HardwareInfo`; Lyrical (6.x) introduces breaking API changes. |
 | G-E | VDA 5050 v3 library capability | **Not passed — thin gateway adopted** | `ros-industrial/vda5050_interfaces` implements spec **2.0.0** only; master API experimental. Proceeding with Valtoryn thin VDA 5050 v3 JSON/MQTT gateway (TD-9). |
 | G-F | Floor survey: μ, Crr, roughness, wheel derating | **Pending physical site survey and supplier data** | Formula chain complete (R03 §10); requires site access and manufacturer derating for continuous AMR operation. |
@@ -61,11 +61,11 @@ Status across candidate sensors and actuators:
 | Safety Laser Scanners (SICK nanoScan3 / microScan3) | **Telemetry Maintained; Safety Independent** | `sick_safetyscanners2` is actively maintained for ROS 2 (Humble, Jazzy) over Ethernet (COPC/SOPAS). Note: earlier citation of `sicktoolbox` was outdated (legacy ROS 1). Crucially, the protective safety stop is hardwired via OSSD to the safety controller/relay and motor STO; ROS telemetry is strictly non-safety diagnostic data (TD-15). |
 | Alternative Safety Scanners (Hokuyo UAM-05LPA) | **Telemetry Maintained** | `urg_node2` provides Ethernet scanner telemetry on ROS 2. Same safety domain boundary applies. |
 | IMU (Bosch BMI088 class) | **Architecture Decoupled** | Read by onboard real-time MCU (STM32/RP2040) over SPI and published to ROS via serial/CAN bridge as `sensor_msgs/msg/Imu`. Eliminates OS-level kernel driver dependency. |
-| Motor Drives (CiA 402 / CAN-FD) | **Valtoryn Hardware Component** | Custom `ros2_control` hardware component (`valtoryn_diff_drive/DiffDriveHardware`) interfacing via Linux SocketCAN (kernel native). No third-party rosdistro driver dependency. |
+| Motor Drives (CiA 402 / CAN-FD) | **Software prototype; physical path incomplete** | CiA 402 codec, virtual drive and C++ daemon client exist. The daemon currently constructs virtual drives only; SocketCAN receive/dispatch and a physical drive adapter are not implemented. See issue #18. |
 | Depth / RGB-D Cameras | **Available on Jazzy** | Intel RealSense (`realsense2_camera`), Orbbec (`orbbec_camera`), and Luxonis OAK-D (`depthai-ros`) are all released and supported on ROS 2 Jazzy. |
 | Battery Management System (BMS) | **Architecture Decoupled** | Smart BMS communicating over CAN/SMBus; published to `sensor_msgs/msg/BatteryState` and Valtoryn `SafetyStatus.msg`. |
 
-**Status: Gate G-B passed for ROS 2 Jazzy baseline.**
+**Status: Gate G-B passed for the ROS 2 Jazzy software baseline.** The physical drive adapter and final component selection are separate hardware gates.
 
 ## G-C — Integration spike
 

@@ -1,0 +1,85 @@
+# Implementation status
+
+> **Current baseline: 3 December 2026.** This document is the authoritative summary of what is present in the repository, what CI has exercised, and what remains unvalidated. It supersedes older status snapshots in the work log and architecture-milestone report.
+
+## Executive summary
+
+Valtoryn Warehouse Robotics is an active robotics software and simulation project. It is substantially beyond a documentation-only prototype: the repository contains ROS 2 packages, configuration and URDF generation, a Gazebo Harmonic warehouse simulation, Nav2 autonomy, a two-robot Gazebo fleet bridge, a Python fleet coordinator, an HTTP order API, a VDA 5050 v3 MQTT gateway, drive-daemon software, and unit/integration test tooling.
+
+The current evidence is still software and simulation evidence. **No physical robot has been validated, no safety function is certified, and the repository is not ready for production warehouse operation.** In particular, the physical SocketCAN/CiA 402 drive path is not implemented end-to-end; the drive daemon must be used only with its virtual bus.
+
+## Verification evidence
+
+The latest verified default-branch commit at the time of this update is `bdee79b21bb6c194bcd6b40290b4de6fbb087d98`.
+
+GitHub Actions run [47046295023](https://github.com/valtoryn/warehouse-robotics/actions/runs/47046295023), triggered by a push on 3 December 2026, completed successfully:
+
+| CI job | What it covers | Result |
+|---|---|---|
+| `static-and-unit-checks` | Documentation/config/interface checks, facility model, software fleet simulation, HTTP API smoke test, benchmark smoke test, generators, kinematics and offline unit tests | Passed |
+| `ros-jazzy-build-and-test` | ROS 2 Jazzy workspace build and integration spike | Passed |
+| `gazebo-harmonic-nav2-simulation` | Colcon build, Gazebo Harmonic/Nav2 scenario suite and two-robot fleet bring-up check | Passed |
+
+This establishes that the committed software builds and the configured CI simulations/tests pass on the CI environment. It does not establish physical performance, hardware compatibility, functional safety, live VDA 5050 interoperability, or site readiness.
+
+## Component status
+
+| Area | Present implementation | Evidence and boundary |
+|---|---|---|
+| Configuration and modularity | Versioned robot configuration, module manifests and schemas; URDF/launch/parameter generators; a second dual-LiDAR variant | Static/configuration checks and generation tests pass. This is configuration-driven modularity, not a general runtime hot-swap system. |
+| ROS 2 platform | `valtoryn_interfaces`, `valtoryn_diff_drive`, `valtoryn_lifecycle`, `valtoryn_task_bt`, `valtoryn_bringup` | Builds in the Jazzy CI workspace. Some interface definitions remain proposed contracts, and several lifecycle/safety integrations are incomplete. |
+| Single-robot autonomy | Gazebo Harmonic, `gz_ros2_control`, LiDAR simulation, Nav2, AMCL/SLAM configuration, behavior-tree navigation | Physics-based scenarios run in CI. Docking and payload pick/drop behavior-tree nodes are explicit fail-closed stubs. |
+| Multi-robot simulation | Two namespaced AMRs in Gazebo, facility/fleet ROS bridge, coordinated Nav2 goals | Two-robot bring-up check passes in the current CI job. This is a simulation result, not physical fleet validation. |
+| Facility and coordination | Internal versioned facility graph, Dijkstra routing, zones, asset model, capability dispatch, reservation/queue coordinator, charging model, deterministic fleet simulator | Offline tests and software simulation pass. Whole-route reservations intentionally trade concurrency for a simple deadlock-free baseline. |
+| Order API | Standard-library HTTP API with idempotent intake, query, outcome/verification callbacks, optional bearer token, TLS, rate limiting, audit logging and optional atomic JSON state persistence | Exercised over loopback HTTP in tests and CI. It is not a production WMS service or replicated database. |
+| VDA 5050 v3 | JSON exporters/state builder and a thin pluggable MQTT gateway for order/state/instantActions topics | Unit tests use a fake MQTT client. Full horizon execution, inbound schema enforcement and live-master interoperability remain open. No conformance certification is claimed. |
+| Drive software | CiA 402 codec, virtual CAN bus and virtual drive model, TCP JSON-lines daemon, C++ `ros2_control` client | Virtual-drive tests and software HIL test tooling exist. The daemon currently creates virtual drives only. |
+| Physical drive backend | C++ daemon client and generated physical-backend URDF configuration exist | **Not operational on real hardware.** SocketCAN receive dispatch and a physical CiA 402 drive adapter are not implemented. The daemon explicitly rejects SocketCAN after this maintenance change. |
+| Safety software | Pure decision gate and ROS adapter consuming a `SafetyStatus` message | Unit tests cover allow/degraded/deny logic. This is not the independent safety controller or physical safety channel. The ROS adapter currently reduces the verdict to a Boolean, so degraded-state detail is not preserved on its output. |
+| Physical validation | Hardware procurement/bench/site evidence | Not demonstrated in this repository. See open issues #18–#23. |
+
+## Hardware and safety boundaries
+
+The current robot configuration values include estimates and recommendations. They are not a frozen bill of materials or measured robot specification.
+
+The physical drive chain must not be treated as available: although the ROS 2 hardware plugin contains a TCP client for the daemon, the Python daemon only constructs `VirtualCiA402Drive` instances. Its SocketCAN bus class is an incomplete transport scaffold and does not implement a physical drive node. The daemon now fails closed when SocketCAN is requested.
+
+The safety architecture deliberately separates protective functions from ROS. The safety-gate Python logic is useful software-side groundwork, but it does not implement or replace a safety-rated controller, protective scanner wiring, STO, brakes, emergency stop, risk assessment, or conformity assessment. A Boolean ROS topic is not a safety channel.
+
+No robot should be operated near people or property on the basis of this repository alone.
+
+## Open engineering work
+
+The following GitHub issues track the principal physical-validation blockers:
+
+| Issue | Scope |
+|---|---|
+| [#18](https://github.com/valtoryn/warehouse-robotics/issues/18) | Physical CAN bench validation and completion of the drive-daemon/CiA 402 hardware path |
+| [#19](https://github.com/valtoryn/warehouse-robotics/issues/19) | IMU driver integration and Allan-variance measurement on a real sensor |
+| [#20](https://github.com/valtoryn/warehouse-robotics/issues/20) | Physical safety-domain channel and MCU-link decision |
+| [#21](https://github.com/valtoryn/warehouse-robotics/issues/21) | Physical E3 vehicle validation with ground truth, payload series and floor types |
+| [#22](https://github.com/valtoryn/warehouse-robotics/issues/22) | E4 operating-site pilot; protocol/tooling exist, pilot data does not |
+| [#23](https://github.com/valtoryn/warehouse-robotics/issues/23) | F-dimension thresholds derived from measured data |
+
+Other external validation remains open: live VDA 5050 master interoperability, importing RMF/LIF exports into upstream tools, validation against a real WMS, multi-host fleet throughput, physical floor/supplier measurements, and site-specific safety-case work.
+
+## Evidence vocabulary
+
+Use the following terms precisely:
+
+- **Implemented:** code or configuration exists in the repository.
+- **Build-tested:** compiled or built by the stated toolchain.
+- **Simulated:** behavior exercised in a software or physics simulator; record the simulator and scenario.
+- **Physically validated:** tested on the identified real hardware with retained measurement/evidence.
+- **Safety-validated/certified:** only when a qualified assessment and traceable safety-case evidence support that exact claim.
+
+The E0–E4 engineering evidence ladder and L0–L4 safety evidence ladder are separate. Simulation evidence never substitutes for physical validation or safety certification.
+
+## Related documents
+
+- [Development roadmap](DEVELOPMENT_ROADMAP.md)
+- [Validation strategy](VALIDATION_STRATEGY.md)
+- [Site pilot protocol](SITE_PILOT.md)
+- [Hardware abstraction](../architecture/HARDWARE_ABSTRACTION.md)
+- [Facility and fleet layer](../architecture/FACILITY_AND_FLEET_LAYER.md)
+- [Work progress log](../WORK_PROGRESS.md)

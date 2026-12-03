@@ -1,6 +1,6 @@
 # Hardware interface specification — Valtoryn platform
 
-> **Status:** Proposed specification. Nothing is implemented; no connector or protocol is selected finally.
+> **Status:** Interface specification and design target. Some ROS/software interfaces and a virtual drive protocol are implemented, but no physical connector, drive adapter, sensor set, or safety channel has been commissioned. The physical CAN/CiA 402 path is incomplete. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 > **Basis:** HARDWARE_ABSTRACTION.md, R02 §3 (identity/versioning), R03 §5/§11/§13, R05 §3, R08 §4.
 > Rule: every interface is declared in the module manifest (provides/requires, units, limits, identity
 > expectations) and verified at bring-up gate C3. Safety-related signals are read-only to ROS.
@@ -101,3 +101,19 @@ Each interface has a simulated counterpart implementing identical semantics:
 | HI-4 | Charge-dock connector ratings and handshake protocol |
 | HI-5 | Safety-state channel physical definition (safety workstream, HA-6) |
 | HI-6 | EtherCAT evaluation for modular machines (fieldbus identity/topology precedent, R02 §3.7) — defer until mechanical modularity phase |
+
+
+## 6. Implementation status (3 December 2026)
+
+The repository contains ROS message/service/action packages, a differential-drive `ros2_control` plugin, a CiA 402 codec, a virtual CAN bus and drive model, and a TCP client/daemon software interface. These components are built or exercised in the ROS/Python CI lanes as documented in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+
+The following remain proposals or hardware-gated work, not implemented physical interfaces:
+
+- physical CiA 402 drive-node adapter and SocketCAN receive/dispatch;
+- selected drive, connector, harness, MCU and BMS part numbers;
+- IMU driver and measured Allan-variance parameters;
+- physical safety-state channel and safety-controller integration;
+- payload/docking mechanisms and their feedback;
+- measured mechanical, floor, payload and stopping-performance parameters.
+
+The virtual CiA 402 implementation and software HIL runner are test tools only. They do not verify a vendor drive, physical CAN bus, motor, encoder, brake or safety function. Interface definitions marked "proposed" in message comments should remain labelled as such until their real producer/consumer and physical source have been integrated.

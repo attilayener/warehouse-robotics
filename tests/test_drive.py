@@ -213,6 +213,13 @@ class VirtualDriveTests(unittest.TestCase):
         )
         self.assertEqual(drive.mode, co.MODE_PROFILE_VELOCITY)
 
+    def test_non_finite_target_velocity_is_rejected(self):
+        _bus, drive = make_drive()
+        for velocity in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(velocity=velocity):
+                with self.assertRaisesRegex(ValueError, "finite"):
+                    drive.set_target_velocity(velocity)
+
 
 class DaemonTests(unittest.TestCase):
     """End-to-end daemon over a real TCP socket on loopback."""
@@ -277,6 +284,31 @@ class DaemonTests(unittest.TestCase):
     def test_unknown_joint_rejected(self):
         reply = self.rpc({"type": "command", "commands": {"nope": 1.0}})
         self.assertEqual(reply["type"], "error")
+
+    def test_non_finite_command_is_rejected_without_partial_update(self):
+        self.rpc({"type": "disable"})
+        self.rpc({"type": "enable"})
+        reply = self.rpc({
+            "type": "command",
+            "commands": {"wheel_left": 1.0, "wheel_right": float("nan")},
+        })
+        self.assertEqual(reply["type"], "error")
+        state = self.rpc({"type": "state"})
+        self.assertEqual(state["drives"]["wheel_left"]["target_velocity"], 0.0)
+        self.assertEqual(state["drives"]["wheel_right"]["target_velocity"], 0.0)
+        self.rpc({"type": "disable"})
+
+    def test_non_object_json_request_is_rejected(self):
+        reply = self.daemon._handle(b"[]")
+        self.assertEqual(reply["type"], "error")
+        self.assertIn("JSON object", reply["error"])
+
+    def test_socketcan_backend_is_refused_explicitly(self):
+        with self.assertRaisesRegex(RuntimeError, "SocketCAN/CiA 402 drive adapter is not implemented"):
+            DriveDaemon(
+                bus_spec="socketcan:can0",
+                joints=[JointSpec(name="wheel_left", node_id=2)],
+            )
 
     def test_fault_injection_on_virtual_bus(self):
         reply = self.rpc({"type": "fault", "joint": "wheel_left", "code": 0x7500})

@@ -289,9 +289,12 @@ class VirtualCiA402Drive:
             self._target_velocity = 0.0
 
     def set_target_velocity(self, rad_s: float) -> None:
-        """Set the target joint velocity in rad/s (clamped to limits)."""
+        """Set a finite target joint velocity in rad/s, clamped to limits."""
+        velocity = float(rad_s)
+        if not math.isfinite(velocity):
+            raise ValueError("target velocity must be finite")
         vmax = self.cfg.max_velocity
-        self._target_velocity = max(-vmax, min(vmax, float(rad_s)))
+        self._target_velocity = max(-vmax, min(vmax, velocity))
 
     # -- fault injection ---------------------------------------------------------
     def inject_fault(self, error_code: int = 0x7500) -> None:
