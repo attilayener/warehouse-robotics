@@ -81,8 +81,13 @@ External formats are views, not storage:
   released-base + horizon model, and `apply_horizon_update()` for monotonic base extension.
   `vehicle_state()` builds the matching v3 state document (position, battery, node/edge/action
   states, safety state). Both validate against the upstream JSON schemas vendored at
-  `schemas/vda5050/` ([tests/test_vda5050.py](../../tests/test_vda5050.py)); MQTT transport and
-  live-master interop remain gate G-E, so this is schema conformance, not a certificate.
+  `schemas/vda5050/` ([tests/test_vda5050.py](../../tests/test_vda5050.py)).
+  `vda_mqtt.py` adds the thin MQTT transport decided at gate G-E: VDA-convention topics
+  (`vda5050/v3/{order,state,instantActions}/{manufacturer}/{serialNumber}`), pluggable
+  paho-compatible client, inbound order → `OrderService` mapping, outbound `vehicleState` /
+  `instantActions` publishing ([tests/test_vda_mqtt.py](../../tests/test_vda_mqtt.py)). This is
+  schema conformance plus transport, not a conformance certificate — no live master has
+  interop-tested it.
 
 Known gap: the RMF and LIF exports have not been imported by the upstream tools. Their shapes follow
 the intent recorded in FR-F1; verifying them against a running Open-RMF or traffic-editor instance is
@@ -159,8 +164,10 @@ HTTP error: the transport does not second-guess dispatch. Comms loss is visible 
 completion callback from an offline robot answers 202 `AWAITING_RECONCILIATION`, and the order only
 completes when the robot reports its link back.
 
-The service is a skeleton. There is no authentication, authorisation, TLS, rate limiting,
-clock synchronisation or WMS adapter, and the contract has not been exercised against a real WMS.
+The service is a skeleton with optional hardening: `make_server`/`serve_fleet_api` support
+bearer-token auth (all routes except `/health`), TLS via `--cert`/`--key`, and per-client
+token-bucket rate limiting via `--rate-limit`. There is still no authorisation model, clock
+synchronisation or WMS adapter, and the contract has not been exercised against a real WMS.
 State is single-process; `state_io.py` adds an optional restart-safe persistence format —
 `OrderService(state_path=...)` writes the full coordinator state atomically on every mutating
 call and `serve_fleet_api.py --state-file` reloads it on start, preserving orders, idempotency
@@ -286,9 +293,10 @@ accounting and report shape.
 - Coordination algorithm beyond all-or-nothing reservation (negotiation, partial reservation,
   multi-robot Gazebo validation).
 - RMF graph and LIF export verification against upstream tooling.
-- VDA 5050 MQTT transport and live-master interop (gate G-E); order/state codecs are schema-valid
-  against the vendored v3 schemas.
-- Order API hardening: authentication, authorisation, TLS, rate limiting, replication and contract
+- VDA 5050 live-master interop (gate G-E remainder): the v3 order/state/instantActions codecs are
+  schema-valid and `vda_mqtt.py` implements the MQTT transport, but no certification-body or real
+  master has validated the exchange.
+- Order API hardening beyond auth/TLS/rate-limit: authorisation scopes, replication and contract
   validation against an actual WMS. The current surface — including its optional single-file state
   persistence — is a skeleton, not an interoperable contract.
 - Charging fidelity: the model is a scalar battery fraction recharged at a fixed rate while docked;

@@ -637,3 +637,34 @@ Remaining Phase 4 items: VDA 5050 MQTT transport (gate G-E remainder — `vda505
 only implements spec 2.0.0; v3 order/state codecs are done and schema-validated), RMF/LIF
 export verification against upstream tools, order API auth/TLS, and multi-host throughput
 characterisation.
+
+## 2026-12-03 (later) — Phase 4 completion push: API hardening + VDA MQTT gateway
+
+Two more Phase 4 items landed on `main`:
+
+* **Order API hardening** (`68eac47`, `07cc080`): `make_server`/`serve_fleet_api` now support
+  bearer-token auth (all routes except `/health`, constant-time compare), TLS via
+  `--cert`/`--key`, and per-client token-bucket rate limiting via `--rate-limit` (HTTP 429 +
+  Retry-After). 6 new tests; 35/35 fleet API tests pass.
+* **VDA 5050 v3 MQTT gateway** (`9cce2ce`): `valtoryn_facility.vda_mqtt.VdaMqttGateway` —
+  pluggable paho-compatible client, VDA-convention topics
+  (`vda5050/v3/{order,state,instantActions}/{manufacturer}/{serialNumber}`), inbound order →
+  `OrderService` mapping (horizon endpoints → pickup/dropoff), outbound `vehicleState` +
+  `instantActions` publishing via the schema-checked codecs. 9 unit tests with a fake client.
+
+Docs updated (`FACILITY_AND_FLEET_LAYER.md`, `DECISION_GATES.md` G-E, `DEVELOPMENT_ROADMAP.md`
+Phase 4 status). Full suite: 201 tests green before the last two commits; docs/config checks
+clean.
+
+### Phase 4 honest remainder (external, not code)
+
+* RMF/LIF export verification against upstream Open-RMF/traffic-editor tooling.
+* VDA 5050 live-master interop (gate G-E remainder — no conformance certificate claimed).
+* Order API authorisation scopes, replication, real-WMS contract validation.
+* Charger contention / battery-swap fidelity; multi-host throughput.
+
+## Exact next action
+
+Phase 5 (hardware bring-up) is the next engineering milestone per the roadmap; its first gate is
+the ROS distro pin decision recorded in `DECISION_GATES.md` (G-A: evidence favours Jazzy for the
+first hardware target).

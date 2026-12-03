@@ -112,6 +112,13 @@ The integration spike must validate the end-to-end software pipeline:
 
 **Status: Gate G-E marked resolved via thin-build gateway architecture (TD-9).**
 
+Progress (2026-12): the thin gateway now exists — `valtoryn_facility.exporters`
+emits v3 order/state documents validated against the vendored upstream JSON
+schemas (`schemas/vda5050/`), and `valtoryn_facility.vda_mqtt.VdaMqttGateway`
+implements the MQTT transport (order/state/instantActions topics, pluggable
+paho-compatible client). Remaining for full closure: live-master interop
+testing; no conformance certificate is claimed.
+
 ## G-F — Mechanical sizing
 
 Formulas for AMR drivetrain sizing (R03 §10):

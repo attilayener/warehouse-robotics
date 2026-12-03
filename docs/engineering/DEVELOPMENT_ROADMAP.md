@@ -71,7 +71,8 @@ queue baseline coordinator; capability-matching dispatch (default-deny); VDA 505
 (via `vda5050_core` or thin build); task/order lifecycle with idempotency + NEEDS_VERIFICATION; WMS-facing
 API skeleton.
 
-**Status:** In progress. The software layer is implemented in `src/valtoryn_facility/`
+**Status:** Effectively complete pending external validation. The software layer is implemented in
+`src/valtoryn_facility/`
 (`facility_model`, `exporters`, `dispatch`, `coordinator`, `sim`, `api`) over the validated reference
 facility `facilities/warehouse_ref.yaml`, with `tools/check_facility.py`, `tools/run_fleet_sim.py` and
 `tools/serve_fleet_api.py` in the repository and 43 + 29 unit tests in `tests/test_facility.py` and
@@ -83,25 +84,32 @@ idempotent intake, query, verification and robot gateway callbacks), and a coord
 benchmark (`tools/benchmark_fleet.py`, five workloads, measured numbers recorded in
 `FACILITY_AND_FLEET_LAYER.md` section 8), a charging model (idle low-battery robots reserve a
 route to a `charging_station` asset, dock and recharge via `coordinator.tick` until a hysteresis
-resume threshold; low-battery and charging-only denials are retryable when chargers exist), and
+resume threshold; low-battery and charging-only denials are retryable when chargers exist),
 restart-safe order state (`state_io.py` + `OrderService(state_path=...)` +
-`serve_fleet_api.py --state-file`). Not yet done: multi-robot Gazebo Harmonic bring-up, ROS 2
-node wiring, RMF/LIF export verification, VDA 5050 transport/conformance (gate G-E), order API
-hardening (auth, TLS, rate limiting, replication, real-WMS contract), charger contention and
-battery-swap fidelity, and throughput characterisation beyond one host and one closed-loop
-scenario.
+`serve_fleet_api.py --state-file`), two-robot Gazebo Harmonic bring-up with the facility layer
+wired in (`tools/fleet_ros_bridge.py` — coordinator orders execute as Nav2 goals on both robots,
+verified COMPLETED in CI run 46878665710), real robot telemetry into the coordinator (odom →
+battery drain, VDA 5050 v3 `vehicleState` on `/fleet/<id>/state`, verified in CI run 47009163579),
+the VDA 5050 v3 MQTT gateway (`vda_mqtt.py`, gate G-E thin build), and order API hardening
+(bearer-token auth, TLS, per-client rate limiting). Not yet done: RMF/LIF export verification
+against upstream tools, VDA live-master interop, authorisation scopes, replication, real-WMS
+contract validation, charger contention and battery-swap fidelity, and throughput
+characterisation beyond one host and one closed-loop scenario.
 
 See [FACILITY_AND_FLEET_LAYER.md](../architecture/FACILITY_AND_FLEET_LAYER.md).
 
 **Acceptance:** two simulated robots complete coordinated missions; order survives simulated comms loss
 (released base completes); gateway passes spec-conformance checks; exports round-trip.
-**Acceptance status:** partially met — two simulated robots complete coordinated missions and an order
-survives simulated comms loss in the software coordination simulation; Nav2 GeoJSON exports round-trip;
-the order API contract is covered end to end over loopback HTTP and its state survives a service
-restart; the closed-loop fleet benchmark now completes all submitted orders (charging model) with
-zero reservation violations; coordinator throughput under a closed loop is measured and published
-for one host. Gateway conformance (gate G-E) and multi-robot physics simulation are outstanding,
-so the phase is not closed.
+**Acceptance status:** substantially met — two simulated robots complete coordinated missions in
+Gazebo Harmonic *and* in the software simulation, an order survives simulated comms loss, Nav2
+GeoJSON exports round-trip, the order API contract is covered end to end over loopback HTTP with
+optional auth/TLS/rate-limiting and survives a service restart, the closed-loop fleet benchmark
+completes all submitted orders (charging model) with zero reservation violations, coordinator
+throughput under a closed loop is measured for one host, real odometry feeds battery drain and
+VDA 5050 v3 `vehicleState` documents are published per robot in the Gazebo check, and the VDA
+5050 v3 MQTT gateway exists with schema-validated codecs. Still outstanding for formal closure:
+RMF/LIF verification against upstream tools, VDA live-master interop, and multi-host throughput —
+all external-infrastructure items, not code gaps.
 **Prerequisites:** Phase 3; G-E.
 
 ## Phase 5 — Hardware bring-up (first physical robot)
