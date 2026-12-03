@@ -262,7 +262,7 @@ CallbackReturn DiffDriveHardware::on_error(const rclcpp_lifecycle::State & /*pre
 }
 
 hardware_interface::return_type DiffDriveHardware::read(
-  const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
+  const rclcpp::Time & /*time*/, const rclcpp::Duration & period)
 {
   if (physical_daemon_mode_)
   {
