@@ -1,10 +1,18 @@
 """Valtoryn drive daemon: owns the CAN bus and serves joint I/O.
 
-The daemon currently owns an in-process virtual CAN bus and one
-VirtualCiA402Drive per actuated joint. It exposes a JSON-lines TCP
-endpoint used by the ROS 2 hardware component and the software HIL
-runner. A physical SocketCAN/CiA 402 drive adapter is not implemented;
-non-virtual bus specifications are rejected explicitly.
+The daemon is the single owner of the CAN bus on a robot (ADR-014). It
+serves one node per actuated joint: on the virtual bus (HIL/sim) it hosts
+the simulated slave :class:`VirtualCiA402Drive`; on a real bus it is the
+master of the physical drive through :class:`PhysicalCiA402Drive` (SDO
+client, PDO producer/consumer, heartbeat + node guard). Both expose the
+same snapshot, so the ros2_control hardware component cannot tell them
+apart. Per-drive PDO layout, scaling and liveness deadlines come from
+:class:`~valtoryn_drive.eds.DriveEds`.
+
+The master path is implemented and exercised on the virtual bus (E1). It
+has not been run against a physical drive yet; see
+docs/engineering/CAN_BENCH_VALIDATION.md for the bench procedure and the
+checks that only a real drive can produce.
 
 Endpoint protocol (one JSON object per line, TCP):
 
@@ -39,6 +47,8 @@ from dataclasses import dataclass
 
 from . import canopen as co
 from .canopen import CanFrame, CiA402State
+from .eds import DriveEds
+from .master import PhysicalCiA402Drive
 from .virtual_bus import VirtualCanBus, open_bus
 from .virtual_drive import DriveConfig, VirtualCiA402Drive
 
@@ -64,29 +74,50 @@ class DriveDaemon:
         joints: list[JointSpec] | None = None,
         control_period: float = 0.01,
         bitrate: int = 500_000,
+        eds: list[DriveEds] | None = None,
+        bus=None,
+        master: bool | None = None,
     ) -> None:
-        if not (bus_spec == "virtual" or bus_spec.startswith("virtual:")):
-            raise RuntimeError(
-                "DriveDaemon currently supports virtual buses only. "
-                "The physical SocketCAN/CiA 402 drive adapter is not implemented; "
-                "do not connect real motors. See issue #18."
-            )
-        self.bus = open_bus(bus_spec, bitrate=bitrate)
+        self.bus = bus if bus is not None else open_bus(bus_spec, bitrate=bitrate)
         self.control_period = control_period
-        self._joints: dict[str, VirtualCiA402Drive] = {}
-        self._by_node: dict[int, VirtualCiA402Drive] = {}
-        for spec in joints or []:
-            drive = VirtualCiA402Drive(
-                self.bus,
-                DriveConfig(
-                    node_id=spec.node_id,
-                    name=spec.name,
-                    max_velocity=spec.max_velocity,
-                    velocity_tau=spec.velocity_tau,
-                    encoder_resolution=spec.encoder_resolution,
-                    velocity_noise=spec.velocity_noise,
-                ),
-            )
+        self._eds = {e.name: e for e in (eds or [])}
+        # A virtual bus hosts simulated slaves; any real transport means the
+        # daemon is the CiA 402 master of drives it does not simulate.
+        self._master = (
+            not isinstance(self.bus, VirtualCanBus) if master is None else master
+        )
+        self._joints: dict[str, VirtualCiA402Drive | PhysicalCiA402Drive] = {}
+        self._by_node: dict[int, VirtualCiA402Drive | PhysicalCiA402Drive] = {}
+        specs = list(joints or [])
+        if not specs and eds:
+            specs = [
+                JointSpec(name=e.name, node_id=e.node_id, max_velocity=e.max_velocity)
+                for e in eds
+            ]
+        for spec in specs:
+            if self._master:
+                drive = PhysicalCiA402Drive(
+                    self.bus,
+                    self._eds.get(spec.name)
+                    or DriveEds(
+                        node_id=spec.node_id,
+                        name=spec.name,
+                        max_velocity=spec.max_velocity,
+                    ),
+                    control_period=self.control_period,
+                )
+            else:
+                drive = VirtualCiA402Drive(
+                    self.bus,
+                    DriveConfig(
+                        node_id=spec.node_id,
+                        name=spec.name,
+                        max_velocity=spec.max_velocity,
+                        velocity_tau=spec.velocity_tau,
+                        encoder_resolution=spec.encoder_resolution,
+                        velocity_noise=spec.velocity_noise,
+                    ),
+                )
             self._joints[spec.name] = drive
             self._by_node[spec.node_id] = drive
         self._enabled = False
@@ -133,22 +164,46 @@ class DriveDaemon:
 
     # -- CiA 402 sequencing ------------------------------------------------------
     def _enable_all(self) -> None:
-        """NMT start + shutdown/switch-on/enable per drive, one RPDO each."""
+        """NMT start + shutdown/switch-on/enable per drive, one RPDO each.
+
+        On a physical bus each transition waits for the drive's statusword
+        (CiA 402 requires it); on the virtual bus the simulated slaves accept
+        the sequence immediately.
+        """
         self.bus.send(CanFrame(co.NMT_COB_ID, bytes([co.NMT_START, 0x00])))
-        for name, drive in self._joints.items():
+        if self._master:
+            results = [
+                drive.enable()
+                for drive in self._joints.values()
+                if isinstance(drive, PhysicalCiA402Drive)
+            ]
+            self._enabled = bool(results) and all(results)
+            return
+        for drive in self._joints.values():
             self._send_rpdo(drive, co.CW_SHUTDOWN, 0)
             self._send_rpdo(drive, co.CW_SWITCH_ON, 0)
             self._send_rpdo(drive, co.CW_ENABLE_OPERATION, 0)
         self._enabled = True
 
     def _disable_all(self) -> None:
+        if self._master:
+            for drive in self._joints.values():
+                if isinstance(drive, PhysicalCiA402Drive):
+                    drive.disable()
+            self._enabled = False
+            return
         for drive in self._joints.values():
             self._send_rpdo(drive, co.CW_QUICK_STOP, 0)
             self._send_rpdo(drive, co.CW_DISABLE_VOLTAGE, 0)
         self.bus.send(CanFrame(co.NMT_COB_ID, bytes([co.NMT_STOP, 0x00])))
         self._enabled = False
 
-    def _send_rpdo(self, drive: VirtualCiA402Drive, cw: int, vel: float) -> None:
+    def _send_rpdo(
+        self, drive: VirtualCiA402Drive | PhysicalCiA402Drive, cw: int, vel: float
+    ) -> None:
+        if isinstance(drive, PhysicalCiA402Drive):
+            drive.send_controlword(cw, vel)
+            return
         vel_mrad = int(round(vel / co.VEL_UNIT_RAD))
         self.bus.send(
             CanFrame(
@@ -187,6 +242,9 @@ class DriveDaemon:
                 prepared.append((name, velocity, drive))
 
             for _name, velocity, drive in prepared:
+                if isinstance(drive, PhysicalCiA402Drive):
+                    # The drive holds the setpoint; RPDO1 is pushed below.
+                    continue
                 drive.set_target_velocity(velocity)
 
             if self._enabled:
@@ -198,11 +256,19 @@ class DriveDaemon:
 
     # -- state snapshot -----------------------------------------------------------
     def snapshot(self) -> dict:
+        drives = {}
+        for name, drive in self._joints.items():
+            state = drive.snapshot()
+            # Interface parity: virtual drives are always "alive" because the
+            # daemon hosts them; physical drives report the node-guard verdict.
+            state.setdefault("heartbeat_ok", True)
+            drives[name] = state
         return {
             "type": "state",
             "t": time.monotonic() - self._start_monotonic,
             "enabled": self._enabled,
-            "drives": {name: d.snapshot() for name, d in self._joints.items()},
+            "master": self._master,
+            "drives": drives,
         }
 
     # -- TCP endpoint ---------------------------------------------------------------

@@ -18,9 +18,10 @@ Protocol notes
   [error_code u16le][mode u8][reserved u8][reserved u16le]``.
 - Heartbeat producer cob-id 0x700 + node; consumer expects bootup (0x00),
   pre-operational (0x7F), operational (0x05), stopped (0x04).
-- Only expedited SDO (<= 4-byte objects) is implemented. Objects larger
-  than 4 bytes are accessed through subindexed chunks per CiA 301; add
-  segmented transfer when a drive EDS requires it.
+- SDO supports expedited transfers (1-4 byte objects) and segmented
+  transfers (initiate + segment frames, CiA 301 §7.2.4) in both
+  directions, so objects larger than 4 bytes (device name, identity,
+  vendor blobs) can be read and written.
 """
 from __future__ import annotations
 
@@ -65,6 +66,8 @@ OD_ERROR_CODE = 0x603F
 OD_ERROR_REGISTER = 0x100B
 OD_NODE_GUARD_TIME = 0x100C
 OD_MANUFACTURER_DEVICE_NAME = 0x1008
+OD_VENDOR_CONFIG = 0x2100  # writable octet string, segmented-transfer probe
+OD_SUPPORTED_DRIVE_MODES = 0x6502
 OD_IDENTITY_VENDOR = 0x1018
 OD_IDENTITY_PRODUCT = 0x101A
 
@@ -156,15 +159,38 @@ class CanFrame:
             raise ValueError("11-bit arbitration id out of range")
 
 
+# SDO command specifiers (CiA 301 §7.2.4). Bits 7-5 of the first data byte
+# carry the client (ccs) / server (scs) command specifier.
+SDO_CCS_DOWNLOAD_SEGMENT = 0
+SDO_CCS_INITIATE_DOWNLOAD = 1
+SDO_CCS_INITIATE_UPLOAD = 2
+SDO_CCS_UPLOAD_SEGMENT = 3
+SDO_CS_ABORT = 4
+
+# Server-side command specifiers (bits 7-5 of a response's first byte).
+SDO_SCS_UPLOAD_SEGMENT = 0
+SDO_SCS_DOWNLOAD_SEGMENT = 1
+SDO_SCS_INITIATE_UPLOAD = 2
+SDO_SCS_INITIATE_DOWNLOAD = 3
+
+
+def _expedited_command(ccs: int, nbytes: int) -> int:
+    """First data byte for an expedited transfer of ``nbytes`` (1-4).
+
+    CiA 301: ``c`` (expedited) = bit1, ``s`` (size indicated) = bit0, and
+    bits 3-2 carry ``n`` = number of *unused* bytes in the 4-byte data
+    field (n = 4 - nbytes). Real drives reject a mismatched n.
+    """
+    if not 1 <= nbytes <= 4:
+        raise ValueError("expedited SDO transfers 1-4 bytes")
+    return (ccs << 5) | 0x03 | ((4 - nbytes) << 2)
+
+
 def sdo_download_for(index: int, subindex: int, data: bytes, node_id: int) -> CanFrame:
     """Expedited SDO download addressed to ``node_id``."""
     if len(data) > 4:
         raise ValueError("expedited SDO supports at most 4 data bytes")
-    nbytes = len(data)
-    # CiA 301 expedited download: bit5=1 (expedited), bits2-3 = size code
-    # (0->0B? verified: 4B=0b11, 2B=0b10, 1B=0b01, 0B=0b00), bits0-1=11.
-    size_code = {0: 0b00, 1: 0b01, 2: 0b10, 4: 0b11}[nbytes]
-    cmd = 0x20 | (size_code << 2) | 0x03
+    cmd = _expedited_command(SDO_CCS_INITIATE_DOWNLOAD, max(len(data), 1))
     payload = (
         bytes([cmd])
         + index.to_bytes(2, "little")
@@ -175,9 +201,13 @@ def sdo_download_for(index: int, subindex: int, data: bytes, node_id: int) -> Ca
 
 
 def sdo_upload_request(index: int, subindex: int, node_id: int) -> CanFrame:
-    """Expedited SDO upload (read) request addressed to ``node_id``."""
+    """SDO upload (read) initiate request addressed to ``node_id``.
+
+    The server answers expedited (<= 4 bytes) or with a segmented-transfer
+    initiate response for larger objects.
+    """
     payload = (
-        bytes([0x40])
+        bytes([SDO_CCS_INITIATE_UPLOAD << 5])
         + index.to_bytes(2, "little")
         + bytes([subindex])
         + b"\x00\x00\x00\x00"
@@ -185,28 +215,164 @@ def sdo_upload_request(index: int, subindex: int, node_id: int) -> CanFrame:
     return CanFrame(SDO_TX_BASE + node_id, payload)
 
 
-def parse_sdo_response(frame: CanFrame) -> tuple[int, int, bytes] | None:
-    """Parse an SDO server->client response.
+def sdo_download_initiate(index: int, subindex: int, size: int, node_id: int) -> CanFrame:
+    """Initiate a segmented SDO download of ``size`` bytes."""
+    if size <= 4:
+        raise ValueError("segmented SDO is for objects larger than 4 bytes")
+    cmd = (SDO_CCS_INITIATE_DOWNLOAD << 5) | 0x01  # c=0 (segmented), s=1
+    payload = (
+        bytes([cmd])
+        + index.to_bytes(2, "little")
+        + bytes([subindex])
+        + size.to_bytes(4, "little")
+    )
+    return CanFrame(SDO_TX_BASE + node_id, payload)
 
-    Returns ``(index, subindex, data)`` for expedited upload responses and
-    aborts (empty data on abort). Returns None for non-SDO or segmented
-    frames.
-    """
+
+def sdo_download_segment(data: bytes, toggle: int, last: bool, node_id: int) -> CanFrame:
+    """One segmented download segment (1-7 data bytes) addressed to ``node_id``."""
+    if not 1 <= len(data) <= 7:
+        raise ValueError("an SDO segment carries 1-7 bytes")
+    cmd = (SDO_CCS_DOWNLOAD_SEGMENT << 5) | ((toggle & 0x01) << 4)
+    cmd |= (0x01 if last else 0x00)
+    cmd |= (7 - len(data)) << 1
+    return CanFrame(SDO_TX_BASE + node_id, bytes([cmd]) + data.ljust(7, b"\x00"))
+
+
+def sdo_upload_segment_request(toggle: int, node_id: int) -> CanFrame:
+    """Request the next segmented upload segment (toggle 0/1)."""
+    cmd = (SDO_CCS_UPLOAD_SEGMENT << 5) | ((toggle & 0x01) << 4)
+    return CanFrame(
+        SDO_TX_BASE + node_id, bytes([cmd]) + b"\x00" * 7
+    )
+
+
+def sdo_download_ack(index: int, subindex: int, node_id: int) -> CanFrame:
+    """Server response acknowledging an initiate download."""
+    payload = (
+        bytes([SDO_SCS_INITIATE_DOWNLOAD << 5])
+        + index.to_bytes(2, "little")
+        + bytes([subindex])
+        + b"\x00\x00\x00\x00"
+    )
+    return CanFrame(SDO_RX_BASE + node_id, payload)
+
+
+def sdo_upload_response(
+    index: int, subindex: int, data: bytes, node_id: int
+) -> CanFrame:
+    """Server expedited upload response carrying up to 4 data bytes."""
+    if len(data) > 4:
+        raise ValueError("expedited SDO carries at most 4 data bytes")
+    cmd = _expedited_command(SDO_SCS_INITIATE_UPLOAD, max(len(data), 1))
+    payload = (
+        bytes([cmd])
+        + index.to_bytes(2, "little")
+        + bytes([subindex])
+        + data.ljust(4, b"\x00")
+    )
+    return CanFrame(SDO_RX_BASE + node_id, payload)
+
+
+def sdo_upload_initiate_segmented(
+    index: int, subindex: int, size: int, node_id: int
+) -> CanFrame:
+    """Server response starting a segmented upload of ``size`` bytes."""
+    payload = (
+        bytes([(SDO_SCS_INITIATE_UPLOAD << 5) | 0x01])
+        + index.to_bytes(2, "little")
+        + bytes([subindex])
+        + size.to_bytes(4, "little")
+    )
+    return CanFrame(SDO_RX_BASE + node_id, payload)
+
+
+def sdo_upload_segment_response(
+    data: bytes, toggle: int, last: bool, node_id: int
+) -> CanFrame:
+    """Server upload segment response carrying up to 7 data bytes."""
+    if not 1 <= len(data) <= 7:
+        raise ValueError("an SDO segment carries 1-7 bytes")
+    cmd = (SDO_SCS_UPLOAD_SEGMENT << 5) | ((toggle & 0x01) << 4)
+    cmd |= 0x01 if last else 0x00
+    cmd |= (7 - len(data)) << 1
+    return CanFrame(SDO_RX_BASE + node_id, bytes([cmd]) + data.ljust(7, b"\x00"))
+
+
+def sdo_download_segment_ack(toggle: int, node_id: int) -> CanFrame:
+    """Server acknowledgement of one download segment."""
+    cmd = (SDO_SCS_DOWNLOAD_SEGMENT << 5) | ((toggle & 0x01) << 4)
+    return CanFrame(SDO_RX_BASE + node_id, bytes([cmd]) + b"\x00" * 7)
+
+
+@dataclass(frozen=True)
+class SdoResponse:
+    """A parsed SDO server response (or an abort)."""
+
+    index: int
+    subindex: int
+    data: bytes = b""
+    abort_code: int | None = None
+    segmented: bool = False
+    total_size: int | None = None
+    segment: bool = False
+    toggle: int = 0
+    last: bool = False
+
+    @property
+    def aborted(self) -> bool:
+        return self.abort_code is not None
+
+
+def parse_sdo_frame(frame: CanFrame) -> SdoResponse | None:
+    """Parse any SDO server->client frame (initiate, segment or abort)."""
     if not (SDO_RX_BASE <= frame.arbitration_id <= SDO_RX_BASE + 0x7F):
         return None
     d = frame.data
     if len(d) < 4:
         return None
     cmd = d[0]
+    scs = cmd >> 5
     index = int.from_bytes(d[1:3], "little")
     subindex = d[3]
-    if cmd & 0xE0 == 0x40:  # expedited upload response
-        size_code = (cmd >> 2) & 0x03
-        nbytes = {0b11: 4, 0b10: 2, 0b01: 1, 0b00: 0}[size_code]
-        return index, subindex, d[4 : 4 + nbytes]
-    if cmd & 0xE0 == 0x80:  # abort: data[4:8] = abort code
-        return index, subindex, b""
+    if scs == SDO_CS_ABORT:
+        return SdoResponse(
+            index, subindex, abort_code=int.from_bytes(d[4:8], "little")
+        )
+    if scs == SDO_SCS_INITIATE_UPLOAD:
+        expedited = bool(cmd & 0x02)
+        size_indicated = bool(cmd & 0x01)
+        if expedited:
+            nbytes = 4 - ((cmd >> 2) & 0x03) if size_indicated else 4
+            return SdoResponse(index, subindex, data=d[4 : 4 + nbytes])
+        total = int.from_bytes(d[4:8], "little") if size_indicated else None
+        return SdoResponse(index, subindex, segmented=True, total_size=total)
+    if scs == SDO_SCS_INITIATE_DOWNLOAD:
+        return SdoResponse(index, subindex)
+    if scs == SDO_SCS_UPLOAD_SEGMENT:
+        toggle = (cmd >> 4) & 0x01
+        last = bool(cmd & 0x01)
+        unused = (cmd >> 1) & 0x07
+        data = d[1 : 8 - min(unused, 7)]
+        return SdoResponse(
+            index, subindex, data=data, segment=True, toggle=toggle, last=last
+        )
+    if scs == SDO_SCS_DOWNLOAD_SEGMENT:
+        return SdoResponse(index, subindex, toggle=(cmd >> 4) & 0x01)
     return None
+
+
+def parse_sdo_response(frame: CanFrame) -> tuple[int, int, bytes] | None:
+    """Parse an expedited SDO upload response.
+
+    Returns ``(index, subindex, data)`` for expedited responses and aborts
+    (empty data on abort). Returns None for non-SDO and segmented frames;
+    use :func:`parse_sdo_frame` for segmented transfers.
+    """
+    parsed = parse_sdo_frame(frame)
+    if parsed is None or parsed.segmented or parsed.segment:
+        return None
+    return parsed.index, parsed.subindex, parsed.data
 
 
 def encode_rpdo1(controlword: int, target_velocity_mrad_s: int) -> bytes:

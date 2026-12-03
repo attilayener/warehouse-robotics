@@ -729,11 +729,30 @@ Started 2026-12-04. All work targets ROS 2 Jazzy (G-A decided, ADR-013).
 - HA-2: `ChassisInfo.msg` + `ChassisCalibration.msg` define the chassis contract
 
 **Implemented (all unit-tested offline):**
-- `src/valtoryn_drive` — CiA 402/CANopen codec (expedited SDO, NMT, heartbeat,
-  RPDO1/TPDO1/TPDO2), VirtualCanBus, VirtualCiA402Drive (state machine, SDO
-  OD, PDO feedback, first-order velocity plant, encoder quantisation/noise,
-  fault injection + EMCY), DriveDaemon serving joint I/O over JSON-lines TCP.
-  19 tests.
+- `src/valtoryn_drive` — CiA 402/CANopen codec (expedited **and segmented** SDO,
+  NMT, heartbeat, RPDO1/TPDO1/TPDO2), VirtualCanBus, VirtualCiA402Drive (state
+  machine, SDO OD, PDO feedback, first-order velocity plant, encoder
+  quantisation/noise, fault injection + EMCY), DriveDaemon serving joint I/O
+  over JSON-lines TCP. 19 tests.
+- Physical drive path: `valtoryn_drive.master.PhysicalCiA402Drive` is the
+  master side of a real node (SDO client incl. segmented transfers, RPDO1
+  producer, TPDO1/TPDO2 consumer, heartbeat consumer + node-guard watchdog,
+  statusword-confirmed enable sequence). The daemon uses it automatically on
+  `socketcan` and keeps hosting simulated slaves on the virtual bus;
+  `SocketCanBus.subscribe` now works per COB-ID, so the old startup failure is
+  gone.
+- Per-drive EDS configuration: `valtoryn_drive.eds.DriveEds` +
+  `config/drives/ref-amr-diff-v1.yaml` (PDO mapping/lengths, 0x60FF/0x606C
+  scaling, heartbeat period, node-guard deadline, SDO timeout). Defaults
+  reproduce the Valtoryn layout; the shipped file is `[REC]`/`[UNRESOLVED]`
+  until the drive EDS is available.
+- `tools/run_drive_bench_check.py` — the issue-#18 bench checklist as an
+  executable: bus, NMT/enable, RPDO motion, TPDO feedback, statusword,
+  heartbeat/node guard, PDO layout vs EDS, segmented-SDO capability. Writes
+  `schemas/drive-conformance.schema.json`-validated records and emits
+  parameter-registry entries (`--emit-params`) that are `MEASURED` only for
+  hardware runs. Procedure: `docs/engineering/CAN_BENCH_VALIDATION.md`.
+  22 additional tests (`tests/test_drive_bench.py`).
 - `tools/run_hil_check.py` — software HIL rig: real daemon TCP endpoint,
   velocity profile, measured-odometry integration, URDF↔daemon interface
   parity. Steady-state tracking ~2.5e-5. Evidence: SOFTWARE HIL (E1).
@@ -749,6 +768,9 @@ Started 2026-12-04. All work targets ROS 2 Jazzy (G-A decided, ADR-013).
 
 **Hardware-gated (cannot be done from this host — issues filed):**
 - Physical CAN bench validation of codec/daemon against a real CiA 402 drive
+  (#18): the harness and all software-side checks are in place, and were
+  exercised only in `--simulate` (E1); the E2 run, the drive's real PDO
+  mapping/heartbeat values and its conformance record need the bench
 - IMU driver integration + Allan variance on real sensor (BMI088-class)
 - Safety-domain physical channel (HA-6 owned by safety workstream)
 - MCU↔compute link decision (HA-5)

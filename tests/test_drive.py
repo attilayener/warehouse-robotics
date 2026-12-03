@@ -303,11 +303,20 @@ class DaemonTests(unittest.TestCase):
         self.assertEqual(reply["type"], "error")
         self.assertIn("JSON object", reply["error"])
 
-    def test_socketcan_backend_is_refused_explicitly(self):
-        with self.assertRaisesRegex(RuntimeError, "SocketCAN/CiA 402 drive adapter is not implemented"):
-            DriveDaemon(
-                bus_spec="socketcan:can0",
-                joints=[JointSpec(name="wheel_left", node_id=2)],
+    def test_socketcan_backend_requires_python_can(self):
+        """A real bus must fail loudly without python-can, never fall back to simulated drives."""
+        try:
+            import can  # noqa: F401
+        except ImportError:
+            with self.assertRaisesRegex(RuntimeError, "python-can is required"):
+                DriveDaemon(
+                    bus_spec="socketcan:can0",
+                    joints=[JointSpec(name="wheel_left", node_id=2)],
+                )
+        else:
+            self.skipTest(
+                "python-can is installed; opening can0 needs a real interface (see "
+                "tools/run_drive_bench_check.py)"
             )
 
     def test_fault_injection_on_virtual_bus(self):

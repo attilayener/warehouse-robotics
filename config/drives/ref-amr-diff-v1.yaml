@@ -1,0 +1,62 @@
+# Per-drive EDS mapping — ref-amr-diff-v1 wheel nodes
+#
+# STATUS: placeholder mapping. Nothing here is vendor-verified yet.
+#
+# CiA 402 fixes the object dictionary but not the PDO mapping: which objects a
+# drive maps into RPDO1/TPDO1/TPDO2, their byte order/length, the scaling of
+# 0x60FF/0x606C, the heartbeat period and the node-guarding deadline all come
+# from the individual drive's EDS. This file is where a bench bring-up records
+# them, so the codec matches the drive in front of it instead of assuming the
+# Valtoryn default layout.
+#
+# Provenance (CLAUDE.md evidence discipline):
+#   [REC]  Valtoryn default layout, chosen before a drive was selected.
+#   [CALC] derived from config/robots/ref-amr-diff-v1.yaml.
+#   [UNRESOLVED] must be replaced with the values from the delivered drive's
+#                EDS at bench bring-up (issue #18).
+#
+# Defaults for every omitted key live in valtoryn_drive/eds.py and reproduce
+# the canonical layout in valtoryn_drive/canopen.py.
+
+drives:
+  - name: wheel_left
+    node_id: 2
+    model: unconfigured # [UNRESOLVED] replace with the drive model from its EDS
+    # [CALC] 1.2 m/s max linear / 0.075 m wheel radius = 16 rad/s
+    max_velocity: 16.0
+    # [REC] 100 ms producer period, 300 ms node-guard deadline (3x period).
+    # [UNRESOLVED] replace with the drive's EDS heartbeat/guard values.
+    heartbeat_period: 0.1
+    heartbeat_timeout: 0.3
+    sdo_timeout: 0.2
+    # [REC] Valtoryn layout: controlword u16, target velocity i32 (0.001 rad/s)
+    rpdo1:
+      - { name: controlword, index: 0x6040, subindex: 0, length: 2 }
+      - { name: target_velocity, index: 0x60FF, subindex: 0, length: 4, signed: true, scale: 0.001 }
+    # [REC] position i32, velocity i32 (0.001 rad, 0.001 rad/s)
+    tpdo1:
+      - { name: position, index: 0x6064, subindex: 0, length: 4, signed: true, scale: 0.001 }
+      - { name: velocity, index: 0x606C, subindex: 0, length: 4, signed: true, scale: 0.001 }
+    # [REC] statusword u16, error code u16, mode of operation display u8
+    tpdo2:
+      - { name: statusword, index: 0x6041, subindex: 0, length: 2 }
+      - { name: error_code, index: 0x603F, subindex: 0, length: 2 }
+      - { name: mode, index: 0x6061, subindex: 0, length: 1 }
+
+  - name: wheel_right
+    node_id: 3
+    model: unconfigured # [UNRESOLVED]
+    max_velocity: 16.0 # [CALC]
+    heartbeat_period: 0.1 # [REC]
+    heartbeat_timeout: 0.3 # [REC]
+    sdo_timeout: 0.2
+    rpdo1:
+      - { name: controlword, index: 0x6040, subindex: 0, length: 2 }
+      - { name: target_velocity, index: 0x60FF, subindex: 0, length: 4, signed: true, scale: 0.001 }
+    tpdo1:
+      - { name: position, index: 0x6064, subindex: 0, length: 4, signed: true, scale: 0.001 }
+      - { name: velocity, index: 0x606C, subindex: 0, length: 4, signed: true, scale: 0.001 }
+    tpdo2:
+      - { name: statusword, index: 0x6041, subindex: 0, length: 2 }
+      - { name: error_code, index: 0x603F, subindex: 0, length: 2 }
+      - { name: mode, index: 0x6061, subindex: 0, length: 1 }

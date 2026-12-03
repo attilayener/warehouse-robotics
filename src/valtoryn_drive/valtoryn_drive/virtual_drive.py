@@ -61,6 +61,8 @@ class VirtualCiA402Drive:
         self._last_tick = time.monotonic()
         self._following_error_window = 100.0  # rad (0x6065 scaled x10)
         self._objects: dict[tuple[int, int], bytes] = {}
+        self._upload_transfer: dict | None = None
+        self._download_transfer: dict | None = None
         self._seed_objects()
         self._subscribe()
 
@@ -72,8 +74,12 @@ class VirtualCiA402Drive:
         self._objects[(co.OD_MODES_DISPLAY, 0)] = bytes([self.mode])
         self._objects[(co.OD_ERROR_CODE, 0)] = struct.pack("<H", self.error_code)
         self._objects[(co.OD_ERROR_REGISTER, 0)] = b"\x00"
-        self._objects[(co.OD_MANUFACTURER_DEVICE_NAME, 0)] = struct.pack(
-            "<I", len(b"VALTORYN-VDR402")
+        # Visible strings are >4 bytes on purpose: reading them exercises the
+        # segmented SDO path a real drive uses for 0x1008.
+        self._objects[(co.OD_MANUFACTURER_DEVICE_NAME, 0)] = b"VALTORYN-VDR402"
+        self._objects[(co.OD_VENDOR_CONFIG, 0)] = b"VALT-CFG-1"
+        self._objects[(co.OD_SUPPORTED_DRIVE_MODES, 0)] = struct.pack(
+            "<I", (1 << co.MODE_PROFILE_VELOCITY) | (1 << co.MODE_HOMING)
         )
         self._objects[(co.OD_IDENTITY_VENDOR, 1)] = struct.pack(
             "<I", self.cfg.vendor_id
@@ -146,6 +152,8 @@ class VirtualCiA402Drive:
         self._controlword = 0
         self._prev_fault_reset = False
         self._nmt_operational = False
+        self._upload_transfer = None
+        self._download_transfer = None
         self._seed_objects()
         self._send_heartbeat(co.HB_BOOTUP)
 
@@ -155,17 +163,26 @@ class VirtualCiA402Drive:
         if len(d) < 4:
             return
         cmd = d[0]
+        ccs = cmd >> 5
         index = int.from_bytes(d[1:3], "little")
         subindex = d[3]
-        if cmd == 0x40:  # expedited upload request
+        if ccs == co.SDO_CCS_INITIATE_UPLOAD:
             self._sdo_upload(index, subindex)
-        elif cmd in (0x23, 0x27, 0x2B, 0x2F):  # expedited download
-            self._sdo_download(index, subindex, d[4:8], cmd)
-        # segmented/other commands unsupported by the virtual drive
+        elif ccs == co.SDO_CCS_UPLOAD_SEGMENT:
+            self._sdo_upload_segment((cmd >> 4) & 0x01, index, subindex)
+        elif ccs == co.SDO_CCS_INITIATE_DOWNLOAD:
+            if not (cmd & 0x02) and len(d) >= 8:  # segmented initiate
+                self._sdo_download_initiate(
+                    index, subindex, int.from_bytes(d[4:8], "little")
+                )
+            else:
+                self._sdo_download(index, subindex, d[4:8], cmd)
+        elif ccs == co.SDO_CCS_DOWNLOAD_SEGMENT:
+            self._sdo_download_segment(d)
 
-    def _sdo_upload(self, index: int, subindex: int) -> None:
+    def _object_value(self, index: int, subindex: int) -> bytes | None:
+        """Current value of an object for an SDO upload, or None if absent."""
         key = (index, subindex)
-        # Live objects first
         if index == co.OD_STATUSWORD and subindex == 0:
             data = struct.pack("<H", self.statusword)
         elif index == co.OD_MODES_DISPLAY and subindex == 0:
@@ -187,23 +204,85 @@ class VirtualCiA402Drive:
         elif key in self._objects:
             data = self._objects[key]
         else:
+            return None
+        return data
+
+    def _sdo_upload(self, index: int, subindex: int) -> None:
+        data = self._object_value(index, subindex)
+        if data is None:
             self._sdo_abort(index, subindex, 0x06020000)  # object does not exist
             return
-        size_code = {4: 0b11, 2: 0b10, 1: 0b01, 0: 0b00}[len(data)]
-        cmd = 0x40 | (size_code << 2) | 0x03
-        payload = (
-            bytes([cmd])
-            + index.to_bytes(2, "little")
-            + bytes([subindex])
-            + data.ljust(4, b"\x00")
-        )
+        if len(data) > 4:
+            self._upload_transfer = {
+                "index": index,
+                "subindex": subindex,
+                "data": data,
+                "offset": 0,
+                "toggle": 0,
+            }
+            self.bus.send(
+                co.sdo_upload_initiate_segmented(
+                    index, subindex, len(data), self.node_id
+                )
+            )
+            return
+        self.bus.send(co.sdo_upload_response(index, subindex, data, self.node_id))
+
+    def _sdo_upload_segment(self, toggle: int, index: int, subindex: int) -> None:
+        transfer = self._upload_transfer
+        if transfer is None:
+            self._sdo_abort(index, subindex, 0x06020000)
+            return
+        if toggle != transfer["toggle"]:
+            self._sdo_abort(index, subindex, 0x05030000)  # toggle not alternated
+            self._upload_transfer = None
+            return
+        data = transfer["data"]
+        chunk = data[transfer["offset"] : transfer["offset"] + 7]
+        transfer["offset"] += len(chunk)
+        last = transfer["offset"] >= len(data)
         self.bus.send(
-            CanFrame(co.SDO_RX_BASE + self.node_id, payload)
+            co.sdo_upload_segment_response(chunk, toggle, last, self.node_id)
         )
+        transfer["toggle"] ^= 1
+        if last:
+            self._upload_transfer = None
+
+    def _sdo_download_initiate(self, index: int, subindex: int, size: int) -> None:
+        self._download_transfer = {
+            "index": index,
+            "subindex": subindex,
+            "size": size,
+            "data": bytearray(),
+            "toggle": 0,
+        }
+        self.bus.send(co.sdo_download_ack(index, subindex, self.node_id))
+
+    def _sdo_download_segment(self, payload: bytes) -> None:
+        cmd = payload[0]
+        toggle = (cmd >> 4) & 0x01
+        last = bool(cmd & 0x01)
+        unused = (cmd >> 1) & 0x07
+        transfer = self._download_transfer
+        if transfer is None:
+            return
+        if toggle != transfer["toggle"]:
+            self._sdo_abort(
+                transfer["index"], transfer["subindex"], 0x05030000
+            )
+            self._download_transfer = None
+            return
+        transfer["data"] += payload[1 : 8 - unused]
+        self.bus.send(co.sdo_download_segment_ack(toggle, self.node_id))
+        transfer["toggle"] ^= 1
+        if last:
+            key = (transfer["index"], transfer["subindex"])
+            self._objects[key] = bytes(transfer["data"])[: transfer["size"]]
+            self._download_transfer = None
 
     def _sdo_download(self, index: int, subindex: int, raw: bytes, cmd: int) -> None:
-        size_code = (cmd >> 2) & 0x03
-        nbytes = {0b11: 4, 0b10: 2, 0b01: 1, 0b00: 0}[size_code]
+        unused = (cmd >> 2) & 0x03
+        nbytes = 4 - unused
         data = raw[:nbytes]
         value = int.from_bytes(data, "little")
         key = (index, subindex)
@@ -234,13 +313,7 @@ class VirtualCiA402Drive:
         self._sdo_abort(index, subindex, 0x06020000)
 
     def _send_sdo_ack(self, index: int, subindex: int) -> None:
-        payload = (
-            bytes([0x60])
-            + index.to_bytes(2, "little")
-            + bytes([subindex])
-            + b"\x00\x00\x00\x00"
-        )
-        self.bus.send(CanFrame(co.SDO_RX_BASE + self.node_id, payload))
+        self.bus.send(co.sdo_download_ack(index, subindex, self.node_id))
 
     def _sdo_abort(self, index: int, subindex: int, abort_code: int) -> None:
         payload = (
