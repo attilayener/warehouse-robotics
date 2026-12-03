@@ -245,7 +245,7 @@ class TestE4SitePilot(unittest.TestCase):
         self.assertEqual(report["verdict"], "match")
         self.assertAlmostEqual(report["kpis"]["duration_s"]["site"]["mean"], 101.0)
         self.assertTrue(report["kpis"]["success"]["intervals_overlap"])
-        self.assertEqual(report["paired"]["paired_missions"], 3)
+        self.assertEqual(report["paired"]["paired_groups"], 3)
         self.assertTrue(report["paired"]["duration_s_delta"]["spans_zero"])
 
     def test_simulation_log_in_site_slot_is_refused(self):
@@ -298,8 +298,54 @@ class TestE4SitePilot(unittest.TestCase):
         sim = [{"task_id": "other-task", "source": "sim", "duration_s": 100.0,
                 "success": True}]
         report = site_pilot_eval.evaluate(site, sim, evidence="E4", safety_case="SC-001")
-        self.assertEqual(report["paired"]["paired_missions"], 0)
+        self.assertEqual(report["paired"]["paired_groups"], 0)
         self.assertNotIn("duration_s_delta", report["paired"])
+
+    def _repeated(self, source: str, offsets: dict[str, float], repeats: int) -> list[dict]:
+        return [
+            {"task_id": task, "robot": "amr01", "run": run, "source": source,
+             "duration_s": 100.0 + offset + run, "success": True}
+            for task, offset in offsets.items()
+            for run in range(repeats)
+        ]
+
+    def test_repeated_runs_are_representable(self):
+        site = self._repeated("site", {"t1": 0.0, "t2": 5.0}, repeats=3)
+        sim = self._repeated("sim", {"t1": 0.0, "t2": 5.0}, repeats=3)
+        report = site_pilot_eval.evaluate(site, sim, evidence="E4", safety_case="SC-001")
+        self.assertTrue(report["claim_allowed"], report["claim_blockers"])
+        self.assertEqual(report["paired"]["paired_groups"], 2)
+        self.assertEqual(report["paired"]["repeats_per_group"]["site"], {"min": 3, "max": 3})
+        self.assertEqual(report["paired"]["repeats_per_group"]["sim"], {"min": 3, "max": 3})
+        self.assertTrue(report["paired"]["duration_s_delta"]["spans_zero"])
+        self.assertEqual(report["verdict"], "match")
+
+    def test_paired_difference_overrides_overlapping_intervals(self):
+        # Wide repeat spread makes the marginal intervals overlap, but every
+        # paired task differs by exactly 5 s, so the comparison is divergent.
+        site = self._repeated("site", {"t1": 0.0, "t2": 20.0}, repeats=2)
+        sim = [dict(r, source="sim", duration_s=r["duration_s"] - 5.0)
+               for r in site]
+        report = site_pilot_eval.evaluate(site, sim, evidence="E4", safety_case="SC-001")
+        self.assertTrue(report["kpis"]["duration_s"]["intervals_overlap"])
+        self.assertFalse(report["paired"]["duration_s_delta"]["spans_zero"])
+        self.assertEqual(report["verdict"], "divergent")
+        self.assertTrue(any("paired duration_s_delta" in r for r in report["verdict_reasons"]))
+
+    def test_one_repeat_per_task_is_insufficient_data(self):
+        site = self._repeated("site", {"t1": 0.0}, repeats=1)
+        sim = self._repeated("sim", {"t1": 2.0}, repeats=1)
+        report = site_pilot_eval.evaluate(site, sim, evidence="E4", safety_case="SC-001")
+        self.assertTrue(report["claim_allowed"])
+        self.assertEqual(report["verdict"], "insufficient_data")
+        self.assertTrue(any("two repeats" in r for r in report["verdict_reasons"]))
+
+    def test_invalid_run_index_rejected(self):
+        for bad_run in (-1, 1.5, "0"):
+            path = _write_jsonl([{"task_id": "t", "source": "site", "run": bad_run,
+                                  "duration_s": 1.0, "success": True}])
+            with self.assertRaises(SystemExit):
+                site_pilot_eval.load_jsonl(str(path))
 
     def test_cli_exit_codes_and_schema_errors(self):
         site = _write_jsonl(self._missions("site", [100.0, 101.0]))

@@ -18,6 +18,13 @@ Input is two JSONL files, one JSON object per mission:
     wait_s      time the robot spent waiting for a lane/reservation (s, optional)
     deadlocks   deadlock events observed during the mission (int, optional)
     robot       robot identifier, part of the pairing key when present (optional)
+    run         0-based repeat index for this task/robot (int, optional, default 0)
+
+Repeated runs are first-class: ``(task_id, robot, run)`` identifies one
+mission record, so the same task executed N times is represented as run
+0..N-1 rather than as a duplicate. Records are paired for comparison by
+``(task_id, robot)``, using the mean of the repeats in each log, so a site
+campaign and its simulation replay may use different repeat counts.
 
 The evidence gate is fail-closed:
 
@@ -32,10 +39,16 @@ exits 2. Simulation evidence never substitutes for site evidence.
 
 KPIs carry n, mean, sample standard deviation and a 95% interval
 (1.96 * s / sqrt(n)); a KPI *matches* when the site and simulation intervals
-overlap. Missions present in both logs are additionally paired, and the mean
-difference is reported with its own interval. Divergence is a pilot finding,
-not a reason to withhold the evidence label; thresholds stay an input from
-the F-dimension campaign (VS-1), never a default hidden in this tool.
+overlap. Missions present in both logs are additionally paired task by task,
+and the mean difference is reported with its own interval. The verdict takes
+both into account: interval overlap alone is not enough, because wide
+simulation intervals can hide a difference that is consistent across every
+paired task. A paired difference whose interval excludes zero makes the
+verdict divergent even when the marginal intervals overlap; a paired
+difference that cannot be estimated (one repeat per task) makes it
+insufficient data. Divergence is a pilot finding, not a reason to withhold
+the evidence label; thresholds stay an input from the F-dimension campaign
+(VS-1), never a default hidden in this tool.
 
 Usage::
 
@@ -86,6 +99,10 @@ def load_jsonl(path: str) -> list[dict]:
             raise SystemExit(f"line {i}: duration_s must not be negative")
         if not isinstance(record["success"], bool):
             raise SystemExit(f"line {i}: success must be true or false")
+        if "run" in record:
+            run = record["run"]
+            if not isinstance(run, int) or isinstance(run, bool) or run < 0:
+                raise SystemExit(f"line {i}: run must be a non-negative integer")
         for key in ("wait_s", "deadlocks"):
             if key in record:
                 try:
@@ -135,29 +152,60 @@ def _kpi_values(records: list[dict]) -> dict[str, list[float]]:
     return values
 
 
-def _key(record: dict) -> tuple[str, str]:
+def _key(record: dict) -> tuple[str, str, int]:
+    """Identity of one mission record: repeats differ only by ``run``."""
+    return (record["task_id"], str(record.get("robot", "")), int(record.get("run", 0)))
+
+
+def _group_key(record: dict) -> tuple[str, str]:
+    """Pairing identity: every repeat of the same task on the same robot."""
     return (record["task_id"], str(record.get("robot", "")))
 
 
+def _group_mean(records: list[dict], field: str) -> float | None:
+    values = [r[field] for r in records if field in r]
+    return statistics.fmean(values) if values else None
+
+
 def _paired(site: list[dict], sim: list[dict]) -> dict:
-    site_by_key = {_key(r): r for r in site}
-    sim_by_key = {_key(r): r for r in sim}
-    shared = sorted(set(site_by_key) & set(sim_by_key))
-    out: dict[str, dict] = {"paired_missions": len(shared)}
+    site_groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    sim_groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for record in site:
+        site_groups[_group_key(record)].append(record)
+    for record in sim:
+        sim_groups[_group_key(record)].append(record)
+    shared = sorted(set(site_groups) & set(sim_groups))
+
+    def spread(groups: dict[tuple[str, str], list[dict]]) -> dict:
+        counts = [len(groups[k]) for k in shared]
+        return {"min": min(counts), "max": max(counts)} if counts else {}
+
+    out: dict[str, dict] = {
+        "paired_groups": len(shared),
+        "repeats_per_group": {"site": spread(site_groups), "sim": spread(sim_groups)},
+    }
     for field in ("duration_s", "wait_s"):
-        deltas = [
-            site_by_key[k][field] - sim_by_key[k][field]
-            for k in shared
-            if field in site_by_key[k] and field in sim_by_key[k]
-        ]
+        deltas = []
+        for key in shared:
+            site_mean = _group_mean(site_groups[key], field)
+            sim_mean = _group_mean(sim_groups[key], field)
+            if site_mean is not None and sim_mean is not None:
+                deltas.append((key, site_mean - sim_mean))
         if not deltas:
             continue
-        stat = _stats(deltas)
+        stat = _stats([d for _, d in deltas])
         interval = _interval(stat)
+        if stat["ci95"] is None:
+            # One pair (or zero spread between pairs) cannot establish whether
+            # the difference is zero; report that instead of a false yes/no.
+            spans_zero = None
+        else:
+            spans_zero = bool(interval and interval[0] <= 0.0 <= interval[1])
         out[f"{field}_delta"] = {
             **stat,
             "ci95_interval": interval,
-            "spans_zero": bool(interval and interval[0] <= 0.0 <= interval[1]),
+            "spans_zero": spans_zero,
+            "per_group": {f"{k[0]}/{k[1]}": round(d, 6) for k, d in deltas},
         }
     return out
 
@@ -237,26 +285,51 @@ def evaluate(
         sim_stat = _stats(sim_kpis[name])
         site_interval = _interval(site_stat)
         sim_interval = _interval(sim_stat)
+        comparable = site_stat["ci95"] is not None and sim_stat["ci95"] is not None
         comparisons[name] = {
             "site": {**site_stat, "ci95_interval": site_interval},
             "sim": {**sim_stat, "ci95_interval": sim_interval},
-            "intervals_overlap": _overlaps(site_interval, sim_interval),
+            "intervals_overlap": (
+                _overlaps(site_interval, sim_interval) if comparable else None
+            ),
         }
 
     paired = _paired(site, sim)
     report["kpis"] = comparisons
     report["paired"] = paired
 
-    overlaps = [c["intervals_overlap"] for c in comparisons.values()]
-    if not comparisons or all(o is None for o in overlaps):
-        verdict = "insufficient_data"
-    elif all(o for o in overlaps if o is not None):
-        verdict = "match"
-    else:
+    reasons: list[str] = []
+    overlaps = {name: c["intervals_overlap"] for name, c in comparisons.items()}
+    undetermined = [name for name, ok in overlaps.items() if ok is None]
+    for name, ok in overlaps.items():
+        if ok is False:
+            reasons.append(f"{name} intervals do not overlap")
+    for name, delta in paired.items():
+        if not isinstance(delta, dict) or "spans_zero" not in delta:
+            continue
+        if delta["spans_zero"] is False:
+            reasons.append(
+                f"paired {name} excludes zero (mean {delta['mean']:+.3f}, "
+                f"95% interval {delta['ci95_interval']})"
+            )
+        elif delta["spans_zero"] is None:
+            undetermined.append(name)
+
+    if reasons:
         verdict = "divergent"
+    elif not comparisons or all(ok is None for ok in overlaps.values()) or undetermined:
+        verdict = "insufficient_data"
+        reasons = [
+            f"{name}: needs at least two repeats per side to compare"
+            for name in (undetermined or list(overlaps))
+        ]
+    else:
+        verdict = "match"
     report["verdict"] = verdict
+    report["verdict_reasons"] = reasons
     report["verdict_note"] = (
-        "Intervals are descriptive: thresholds are set from measured data "
+        "Verdict combines interval overlap with paired per-task differences; "
+        "it is descriptive only — thresholds are set from measured data "
         "(VALIDATION_STRATEGY open item VS-1), not by this tool."
     )
     return report

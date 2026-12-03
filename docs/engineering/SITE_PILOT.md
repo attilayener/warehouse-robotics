@@ -49,6 +49,12 @@ produce data that cannot be used for a deployment claim.
 | `wait_s` | optional | Time spent waiting for a lane/reservation |
 | `deadlocks` | optional | Deadlock events observed during the mission |
 | `robot` | optional | Robot identifier; combined with `task_id` to form the pairing key |
+| `run` | optional | 0-based repeat index for the same task/robot (default 0) |
+
+A record is identified by `(task_id, robot, run)`, so repeats of a mission are runs `0..N-1`
+rather than duplicate keys; identical records for the same run are still refused. Comparison
+pairs records by `(task_id, robot)` and uses the mean of the repeats in each log, so the site
+campaign and its simulation replay may use different repeat counts.
 
 The `source` field is the anti-relabelling gate: the evaluation tool refuses a site claim if a
 record in the site log is labelled simulated, so a Gazebo run cannot be copied into the site
@@ -61,8 +67,9 @@ slot.
    the same start poses and the same task identifiers (F20 paired validation).
 2. **Bounded domain.** Record speed limit, payload range and floor types used; these bound the
    validated domain that any later claim may cite. Data outside the domain is not E4.
-3. **Repeats.** Run each mission enough times for an interval to be meaningful; the repeat count
-   is VS-1 and is set from measured spread, not assumed here.
+3. **Repeats.** Run each mission enough times for an interval to be meaningful, logging each
+   execution as its own `run` index; the repeat count is VS-1 and is set from measured spread, not
+   assumed here. A single run per task cannot establish a paired comparison.
 4. **Replay the site traffic.** Site observation data (people/vehicle speeds, routes) parameterises
    the simulation run so the comparison is not site-versus-empty-warehouse (F17).
 5. **Capture, do not curate.** Every mission is logged, including failures and aborts; the tool
@@ -101,7 +108,16 @@ python tools/site_pilot_eval.py site_missions.jsonl --sim sim_missions.jsonl \
 The tool exits 2 and prints the blocking reasons when the evidence gate fails: wrong evidence
 level, missing safety-case reference, an empty log, a mislabelled record, or duplicate mission
 keys. Exit 0 means the report is a valid E4 claim for the logged domain; the `verdict` field
-(`match` / `divergent` / `insufficient_data`) reports what the numbers say.
+reports what the numbers say.
+
+The verdict uses both the marginal KPI intervals and the paired per-task differences
+(`verdict_reasons` names the failing ones):
+
+| Verdict | Meaning |
+|---|---|
+| `match` | Every comparable KPI interval overlaps **and** every paired difference interval contains zero |
+| `divergent` | A KPI interval does not overlap, or a paired difference excludes zero — including when the marginal intervals overlap but the difference is consistent across tasks |
+| `insufficient_data` | A KPI or paired difference has fewer than two observations per side, so no comparison can be made |
 
 ## 7. Exit criteria and open items
 
