@@ -9,7 +9,7 @@
 
 | Gate | Question | Status | Evidence |
 |---|---|---|---|
-| G-A | Compute BSP supports Ubuntu 26.04 (Lyrical base) | **Decision required — hardware conflict confirmed** | NVIDIA Jetson Orin Nano ships JetPack 7.2 on **Ubuntu 24.04** (Noble), not 26.04. Strong recommendation: standardize on **ROS 2 Jazzy Jalisco** (LTS to May 2029) for both hardware and simulation. |
+| G-A | Compute BSP supports Ubuntu 26.04 (Lyrical base) | **DECIDED — ROS 2 Jazzy Jalisco** | NVIDIA Jetson Orin Nano ships JetPack 7.2 on **Ubuntu 24.04** (Noble), not 26.04. **Decision (Phase 5 start): standardize on ROS 2 Jazzy Jalisco (LTS to May 2029) on Ubuntu 24.04 for both hardware and simulation** — see ADR-013. CI already builds `osrf/ros:jazzy-desktop`; `config/robots/ref-amr-diff-v1.yaml` pins `ros_distro: jazzy`. |
 | G-B | Driver availability for shortlist | **Verified for Jazzy; partially open for Lyrical** | LiDAR (`sllidar_ros2`/`rplidar_ros`) released on Jazzy and Lyrical. Safety scanner telemetry (`sick_safetyscanners2`) maintained on Jazzy (replacing stale `sicktoolbox` citation). Cameras (`realsense2_camera`, `orbbec_camera`, `depthai-ros`) released on Jazzy. IMU and motor drives use MCU/SocketCAN interfaces. |
 | G-C | Integration spike (diff_drive + Nav2 + Gazebo + ros_gz) | **Pending spike host** | Host environment is Windows 11 without running Linux/ROS 2/Gazebo; blocker recorded honestly. Containerized/CI test plan established. |
 | G-D | `ros2_control` static-hardware claims and API stability | **Verified with distro-specific API constraints** | Static hardware topology confirmed in both Jazzy and Lyrical. Jazzy uses stable `export_*_interfaces` / `HardwareInfo`; Lyrical (6.x) introduces breaking API changes. |

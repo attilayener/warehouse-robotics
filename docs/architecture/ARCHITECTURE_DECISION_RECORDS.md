@@ -325,3 +325,69 @@ produce the referent data for E2+.
 **Risks.** Over-reliance on simulation before hardware data exists; threshold-setting deferred to measurement.
 
 **Unresolved.** All F-dimension thresholds pending hardware data (R05 §8 note).
+
+---
+
+## ADR-013 — ROS 2 distribution pin: Jazzy Jalisco for Phase 5 hardware bring-up
+
+**Status:** Decided · **Date:** 2026-12-04 · **Supersedes:** ADR-002 conditional status
+
+**Context.** ADR-002 targeted Lyrical with Jazzy as fallback, gated on G-A..G-C. Gate evidence
+(DECISION_GATES.md) confirmed the hardware conflict: Jetson Orin Nano's shipping BSP (JetPack 7.2)
+targets Ubuntu 24.04, while Lyrical requires Ubuntu 26.04. NVIDIA does not provide a 26.04 BSP and
+historically lags Ubuntu LTS releases by 12–18 months.
+
+**Decision.** Pin **ROS 2 Jazzy Jalisco** (LTS, supported to May 2029) on Ubuntu 24.04 LTS for both
+physical robot compute and the simulation/dev host. This matches `config/robots/ref-amr-diff-v1.yaml`
+(`ros_distro: jazzy`) and the CI image (`osrf/ros:jazzy-desktop`).
+
+**Consequences.**
+- All robot-side code targets Jazzy APIs; the Lyrical `ros2_control` 6.x breaking changes documented
+  under G-D are out of scope until a future re-pin.
+- Gazebo Harmonic (not Jetty) is the paired simulator — consistent with current CI.
+- Migration path preserved: the config schema carries `ros_distro`/`rmw` per robot; a future
+  Lyrical port is a configuration + API-compatibility exercise, not a redesign.
+- Driver availability verified for Jazzy (G-B): `rplidar_ros`, `realsense2_camera`, `orbbec_camera`,
+  `sick_safetyscanners2` (telemetry only), `ros2_canopen` 0.3.x.
+
+**Revisit triggers.** NVIDIA ships a Jetson BSP on Ubuntu 26.04; Jazzy EOL approaches; a required
+driver exists only on Lyrical.
+
+---
+
+## ADR-014 — Motor/drive backend: Valtoryn drive daemon over CiA 402/CANopen
+
+**Status:** Decided for Phase 5 · **Date:** 2026-12-04 · **Resolves:** HA-4 (partially), enables Phase 5
+deliverable "motor/drive integration"
+
+**Requirements.** Velocity command + position/velocity feedback per joint; current/torque limits;
+status-word and fault reporting; STO/SS1 consumed read-only; identical command/state semantics
+across mock, Gazebo, HIL, and physical backends (HARDWARE_ABSTRACTION §8); testable without hardware.
+
+**Alternatives.**
+1. **`ros2_canopen` upstream stack** (`canopen_402_driver` + `canopen_ros2_control`) — released for
+   Jazzy (0.3.4), actively maintained, CiA 402 profile driver exists [FACT: ros2_canopen CHANGELOG
+   0.3.x, Jazzy release 0.3.0-1]. Self-declared "not yet ready for production" [FACT: repo status].
+2. **Vendor CAN-FD protocol** (ODrive-class) — `odrive_node` exists but binds to one vendor family;
+   poor interchangeability for a modular platform.
+3. **Valtoryn drive daemon** — own thin CiA 402/CANopen implementation in Python (`valtoryn_drive`),
+   exposing a local control endpoint consumed by the ros2_control hardware component.
+
+**Decision.** Adopt **CiA 402 over classic CANopen** as the primary drive profile (industrial
+interchangeability per IEC 61800-7 alignment) with a **Valtoryn drive daemon** as the transport
+owner: the daemon owns the CAN bus (socketcan on the robot, virtual bus in HIL/sim), implements the
+CiA 402 state machine and PDO/SDO codec, and serves joint commands/state over a localhost endpoint.
+`DiffDriveHardware` (`physical` backend) is a thin client of that endpoint, preserving the
+ros2_control contract unchanged. `ros2_canopen` remains the documented fallback if drive-daemon
+bring-up exposes protocol gaps; CAN-FD vendor protocols are supported only as per-module alternates.
+
+**Consequences.**
+- One protocol implementation, fully unit-testable offline (codec + virtual drive + virtual bus).
+- HIL rig reuses the identical daemon + endpoint with a virtual bus — true interface parity.
+- Physical CAN bench validation is hardware-gated (issue filed); the C++ client fails closed on
+  daemon disconnect.
+- CiA 402 conformance must still be verified per drive model (optional-function variance, R03-S48);
+  per-drive conformance records belong in the parameter registry.
+
+**Unresolved.** SocketCAN bitrate/arbitration per drive EDS; PDO layout per drive model; heartbeat
+and node-guarding timeouts tuned at bench bring-up.
