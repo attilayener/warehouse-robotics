@@ -668,3 +668,32 @@ clean.
 Phase 5 (hardware bring-up) is the next engineering milestone per the roadmap; its first gate is
 the ROS distro pin decision recorded in `DECISION_GATES.md` (G-A: evidence favours Jazzy for the
 first hardware target).
+
+## 2026-12-03 — Full-repo QA/security/quality audit
+
+Audit of the whole repository before Phase 5 (commit `c305853` plus issues #6–#11):
+
+**Automated checks (all clean):** `check_docs.py` 0 errors/0 warnings (31 files, 486 sources),
+`check_config.py` OK, `check_facility.py` OK, 202 unit tests pass, interface check OK.
+
+**Security review:** no secrets committed (`.gitignore` covers `.env`/`*.pem`/`*.key`), all YAML
+loads use `safe_load`, no `eval`/`exec`/`pickle`/`os.system` in library code, HTTP body size
+capped, bearer-token compare is constant-time, TLS uses `PROTOCOL_TLS_SERVER`. `shell=True`
+subprocess use is confined to CI/dev tooling with internally-built commands.
+
+**Fixed directly:** `__import__("os")` → normal import in `benchmark_fleet.py`; declared
+`paho-mqtt` as an optional `vda-mqtt` extra in `setup.py`; corrected a stale test count in the
+roadmap.
+
+**Raised as GitHub issues (not fixable in this pass):**
+- #6 ROS order intake / Nav2 actions have no authentication (open DDS graph)
+- #7 rate limiter + auth state are per-process; no audit trail for mutations
+- #8 `--token` CLI flag exposes the secret in the process list
+- #9 VDA live-master interop + RMF/LIF upstream verification (Phase 4 remainder)
+- #10 coordinator state file lacks integrity protection (checksum/schema-on-load)
+- #11 multi-host throughput + charger contention/battery-swap fidelity
+
+## Exact next action
+
+Phase 5 (hardware bring-up) per `docs/engineering/DEVELOPMENT_ROADMAP.md`; first gate is the
+ROS distro pin decision (G-A: evidence favours Jazzy for the first hardware target).
