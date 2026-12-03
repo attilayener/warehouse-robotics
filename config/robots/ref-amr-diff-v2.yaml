@@ -1,0 +1,98 @@
+# Valtoryn reference AMR — variant 2 (dual-LiDAR sensor set)
+#
+# Phase 6 deliverable: a second robot variant built from configuration
+# only. Same chassis and compute modules as ref-amr-diff-v1; the sensor
+# set differs — two 2D LiDARs (front nav + rear dock/obstacle awareness)
+# with different poses, topics, and range parameters.
+#
+# Platform-code edit count for this variant: 0. All differences are
+# expressed here and in existing module manifests; tools/gen_urdf.py,
+# tools/gen_launch.py, tools/check_config.py and src/ are unchanged.
+# Verified by tests/test_variant.py.
+
+schema_version: "1.0.0"
+
+robot:
+  id: "valtoryn-ref-amr"
+  variant: "diff-v2-dual-lidar"
+
+modules:
+  - type: "com.valtoryn.chassis.differential"
+    version: "^1.0.0"
+    instance: "base"
+    parent_frame: "base_link"
+    pose:
+      xyz: [0.0, 0.0, 0.0]
+      rpy: [0.0, 0.0, 0.0]
+    parameters:
+      wheel_radius: 0.075        # m [EST] pending supplier selection
+      wheel_separation: 0.60     # m [EST]
+      wheel_width: 0.05          # m [EST]
+      max_linear_velocity: 1.2   # m/s [EST]
+      max_angular_velocity: 1.5  # rad/s [EST]
+    safety_evidence: []
+    mount:
+      mount_type: "chassis_base"
+      occupied_mounts: ["deck_primary", "deck_secondary"]
+
+  - type: "com.valtoryn.compute.jetson_orin"
+    version: "^1.0.0"
+    instance: "compute_primary"
+    parent_frame: "base_link"
+    parameters:
+      ros_distro_target: "jazzy"   # G-A decided: Jazzy LTS (ADR-013)
+    mount:
+      mount_type: "compute_tray"
+      occupied_mounts: ["compute_bay_1"]
+
+  # Primary navigation LiDAR — front, same role as v1 but different unit
+  # parameters (longer-range variant to exercise config-driven differences).
+  - type: "com.valtoryn.sensor.lidar_2d"
+    version: "^1.0.0"
+    instance: "nav_lidar"
+    parent_frame: "base_link"
+    pose:
+      xyz: [0.38, 0.0, 0.42]
+      rpy: [0.0, 0.0, 0.0]
+    parameters:
+      topic: "/scan"
+      frame_id: "laser_link"
+      update_rate: 15.0
+      min_range: 0.10
+      max_range: 25.0
+      samples: 720
+      min_angle: -3.14159265
+      max_angle: 3.14159265
+    safety_evidence: []
+    mount:
+      mount_type: "sensor_deck"
+      occupied_mounts: ["lidar_mount_front"]
+
+  # Rear LiDAR — dock approach and rear obstacle awareness. Different
+  # instance, pose, topic, frame and mount claim; same module type.
+  - type: "com.valtoryn.sensor.lidar_2d"
+    version: "^1.0.0"
+    instance: "rear_lidar"
+    parent_frame: "base_link"
+    pose:
+      xyz: [-0.38, 0.0, 0.42]
+      rpy: [0.0, 0.0, 3.14159265]
+    parameters:
+      topic: "/scan_rear"
+      frame_id: "rear_laser_link"
+      update_rate: 10.0
+      min_range: 0.12
+      max_range: 12.0
+      samples: 360
+      min_angle: -3.14159265
+      max_angle: 3.14159265
+    safety_evidence: []
+    mount:
+      mount_type: "sensor_deck"
+      occupied_mounts: ["lidar_mount_rear"]
+
+target:
+  profile: "simulation"
+  backend: "mock"
+  ros_distro: "jazzy"
+  rmw: "rmw_fastrtps_cpp"

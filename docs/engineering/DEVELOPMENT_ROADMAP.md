@@ -130,6 +130,16 @@ target: zero beyond new modules); manifest C3 verification live; VDA factsheet e
 
 **Acceptance:** F-dimension thresholds set from measured data for validated domain; variant 2 requires no
 platform code changes; all results carry correct evidence labels.
+
+**Status (software scope):** variant 2 (`config/robots/ref-amr-diff-v2.yaml`,
+dual-LiDAR sensor set) is config-only — zero platform-code edits, enforced by
+`tests/test_phase6.py`; `tools/check_identity.py` implements gate C3
+fail-closed identity verification with a labelled simulation mock;
+`vehicle_factsheet` + `tools/export_factsheet.py` export VDA 5050-aligned
+vehicle factsheets; `tools/eval_run.py` computes E3 metrics (pose/velocity
+error, payload sensitivity, per-floor grouping) with mandatory E0–E4 evidence
+labels. Remaining acceptance items — measured F-dimension thresholds, E4 site
+pilot, physical E3 runs — are hardware/site-gated (issues #21+).
 **Prerequisites:** Phase 5; site access; ISO 3691-4 safety-case workstream output for deployment claims.
 
 ## Phase 7 — Modularity expansion (progressive)

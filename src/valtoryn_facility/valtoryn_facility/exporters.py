@@ -441,3 +441,73 @@ def route_to_vda5050_order(
         route.node_ids,
         released_count=released_count,
     )
+
+
+def vehicle_factsheet(
+    robot_config: dict[str, Any],
+    manifests: dict[str, dict[str, Any]],
+    *,
+    manufacturer: str = "valtoryn",
+    serial_number: str = "",
+) -> dict[str, Any]:
+    """Build a VDA 5050-aligned vehicle factsheet for fleet integration.
+
+    VDA 5050 v3 standardises order/state/instantActions documents; it does
+    not define a factsheet message. This export is a Valtoryn informational
+    document that carries the identity and interface facts a fleet manager
+    needs to integrate the vehicle, reusing the VDA envelope fields and the
+    same MQTT topic scheme as ``vda_mqtt``. It is NOT a VDA standard
+    document and makes no conformance claim beyond the fields shown.
+
+    ``robot_config`` is the parsed robot YAML (config/robots/*.yaml);
+    ``manifests`` maps module instance id -> parsed module manifest.
+    """
+    from .vda_mqtt import (
+        instant_actions_topic,
+        order_topic,
+        state_topic,
+    )
+
+    robot = robot_config.get("robot", {})
+
+    def _factsheet_serial(cfg, mfr, sn):
+        return sn or cfg.get("robot", {}).get("serial") or cfg.get("robot", {}).get("id", "")
+
+    modules = []
+    capabilities = []
+    for mod in robot_config.get("modules", []):
+        instance = mod.get("instance", mod.get("type"))
+        manifest = manifests.get(instance, {})
+        provides = [
+            f"{p.get('kind')}:{p.get('name')}"
+            for p in (manifest.get("provides") or [])
+            if isinstance(p, dict)
+        ]
+        capabilities.extend(provides)
+        modules.append(
+            {
+                "instance": instance,
+                "type": mod.get("type"),
+                "version": mod.get("version"),
+                "provides": provides,
+            }
+        )
+
+    return {
+        "documentType": "valtoryn.vehicleFactsheet",
+        "vda5050Version": VDA5050_VERSION,
+        "manufacturer": manufacturer,
+        "serialNumber": _factsheet_serial(robot_config, manufacturer, serial_number),
+        "robotId": robot.get("id", ""),
+        "variant": robot.get("variant", ""),
+        "topics": {
+            "order": order_topic(manufacturer, _factsheet_serial(robot_config, manufacturer, serial_number)),
+            "state": state_topic(manufacturer, _factsheet_serial(robot_config, manufacturer, serial_number)),
+            "instantActions": instant_actions_topic(
+                manufacturer, _factsheet_serial(robot_config, manufacturer, serial_number)
+            ),
+        },
+        "modules": modules,
+        "capabilities": sorted(set(capabilities)),
+        "evidence": "simulated" if robot_config.get("target", {}).get("profile") == "simulation" else "declared",
+    }

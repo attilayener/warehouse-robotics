@@ -769,3 +769,43 @@ HIL), safety state consumption defined and unit-tested, commissioning
 tooling implemented. Remaining acceptance items (HIL on real drives, E2
 component data, safety state on physical channel) are hardware-gated per
 the issues above.
+
+## Phase 6 — software scope checkpoint
+
+**Second variant (config-only):** `config/robots/ref-amr-diff-v2.yaml` —
+same chassis/compute modules as v1, different sensor set (front 25 m nav
+LiDAR + rear 12 m dock LiDAR, distinct poses/topics/frames/mount claims).
+Generated URDF carries two `gpu_lidar` sensors; `check_config` gate C2 mount
+uniqueness passes. Non-config edit count: **0** — no files outside
+`config/robots/` and `tests/` were touched to support the variant; the claim
+is enforced structurally by `tests/test_phase6.py`.
+
+**Gate C3 live:** `tools/check_identity.py` compares observed hardware
+identity (vendor/product/firmware) against manifest `hardware_identity`
+declarations. Firmware ranges parsed as npm-style semver via PEP 440
+SpecifierSet. Motion/safety modules (chassis, compute, `safety.relevant`)
+fail closed; informational mismatches degrade with a warning; undeclared or
+missing modules always fail. `--emit-mock` synthesises probe output labelled
+`evidence: simulated` for the mock/simulation profile.
+
+**VDA factsheet export:** `vehicle_factsheet()` in `exporters.py` +
+`tools/export_factsheet.py` — VDA 5050-aligned informational document
+(manufacturer/serial/topics/modules/capabilities). Explicitly documented as
+NOT a VDA standard document; no conformance claim.
+
+**E3 metrics tooling:** `tools/eval_run.py` consumes JSONL run logs
+(ground-truth vs estimated pose, commanded vs actual velocity, payload_kg,
+floor) and emits RMSE/max errors, payload sensitivity (least-squares slope),
+payload bins and per-floor groupings. `--evidence` is mandatory (E0–E4) and
+travels with the output — simulation data can never be relabelled physical.
+
+**Bugs caught by the new tests:** eval_run group metrics recursed infinitely
+(per-floor called _metrics on already-grouped samples) and payload bins fed
+floats where sample dicts were expected — both fixed by splitting
+`_core_metrics` from groupings.
+
+**Tests:** 261 unit tests pass (15 new in test_phase6.py).
+
+**Hardware/site-gated remainder (issues to file):** physical E3 validation
+runs with ground truth + payload/floor series, E4 site pilot, F-dimension
+thresholds from measured data, live-master VDA factsheet consumers.
