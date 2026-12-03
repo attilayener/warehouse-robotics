@@ -546,5 +546,56 @@ class ApiRateLimitTestCase(unittest.TestCase):
             self.assertEqual(payload["error"]["code"], "RATE_LIMITED")
 
 
+class ApiAuditTestCase(unittest.TestCase):
+    """Audit log + persisted rate-limit buckets."""
+
+    def setUp(self) -> None:
+        import tempfile
+
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.audit_path = root / "audit.jsonl"
+        self.bucket_path = root / "buckets.json"
+        self.facility = load_facility()
+        self.coordinator = FleetCoordinator(self.facility, build_fleet())
+        self.service = OrderService(
+            self.facility, self.coordinator, clock=lambda: 0.0
+        )
+        self.server = make_server(
+            self.service, host="127.0.0.1", port=0, log=None,
+            rate_limit=2.0, rate_limit_path=self.bucket_path,
+            audit_log_path=self.audit_path,
+        )
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, daemon=True
+        )
+        self.thread.start()
+        host, port = self.server.server_address[:2]
+        self.base = f"http://{host}:{port}{API_PREFIX}"
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+        self.tmp.cleanup()
+
+    def test_audit_log_records_requests(self) -> None:
+        urllib.request.urlopen(self.base + "/health", timeout=15).read()
+        lines = self.audit_path.read_text("utf-8").strip().splitlines()
+        self.assertTrue(lines)
+        entry = json.loads(lines[-1])
+        self.assertEqual(entry["method"], "GET")
+        self.assertTrue(entry["path"].endswith("/health"))
+        self.assertEqual(entry["status"], 200)
+        self.assertIn("ts", entry)
+
+    def test_rate_buckets_persisted(self) -> None:
+        self.server._buckets["1.2.3.4"] = (0.5, time.monotonic())
+        self.server._flush_buckets(time.monotonic() + 2.0)
+        self.assertTrue(self.bucket_path.exists())
+        data = json.loads(self.bucket_path.read_text("utf-8"))
+        self.assertIn("1.2.3.4", data)
+
+
 if __name__ == "__main__":
     unittest.main()

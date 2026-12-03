@@ -90,6 +90,18 @@ def main(argv: list[str] | None = None) -> int:
         help="max requests/second per client (token bucket); omit to disable",
     )
     parser.add_argument(
+        "--rate-limit-file",
+        type=Path,
+        default=None,
+        help="persist rate-limit buckets to this JSON file (requires --rate-limit)",
+    )
+    parser.add_argument(
+        "--audit-log",
+        type=Path,
+        default=None,
+        help="append a JSON line per request to this file",
+    )
+    parser.add_argument(
         "--self-check",
         action="store_true",
         help="serve briefly, request /health over loopback, then exit",
@@ -134,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
             certfile=str(args.cert) if args.cert else None,
             keyfile=str(args.key) if args.key else None,
             rate_limit=args.rate_limit,
+            rate_limit_path=args.rate_limit_file,
+            audit_log_path=args.audit_log,
         )
     except OSError as exc:
         print(f"ERROR: cannot bind {args.host}:{args.port}: {exc}", file=sys.stderr)
