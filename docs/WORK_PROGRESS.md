@@ -598,3 +598,42 @@ simulation evidence only.
 Remaining Phase 4 items: ROS-side robot telemetry into the coordinator (real battery/position
 callbacks instead of bridge-side accounting), VDA 5050 v3 gateway transport (gate G-E), RMF/LIF
 export verification, order API auth/TLS, and multi-host throughput characterisation.
+
+## 2026-12-03 — Real robot telemetry into the coordinator + VDA 5050 vehicleState: PASSED in CI
+
+CI run [47009163579](https://github.com/valtoryn/warehouse-robotics/actions/runs/47009163579) is
+fully green. `fleet_ros_bridge` now closes the telemetry loop:
+
+* Each robot's `diff_drive_controller` odometry is subscribed (BEST_EFFORT QoS) and accumulated
+  distance feeds `coordinator.consume_distance` — battery now drains with actual travel
+  (measured: stateOfCharge 91.13 / 91.71 after two orders, from a 95% start).
+* Every second the bridge emits a VDA 5050 **v3** `vehicleState` JSON per robot on
+  `/fleet/<id>/state` (latched) built by `exporters.vehicle_state` — orderId/horizon released
+  flags, nodeStates/edgeStates, position from odom, powerSupply.stateOfCharge, driving/charging.
+* The fleet check verifies telemetry deterministically via `--state-out
+  generated/vehicle_states.json` (ros2 topic echo on the CI runner was too flaky to parse) and
+  now **requires every order to reach COMPLETED** — previously FAILED/REJECTED counted as
+  resolved and could pass silently.
+
+Bugs found and fixed during bring-up (each verified via CI):
+
+* `amr02`'s Nav2 goal aborted repeatedly; root cause was `nav2_params_amr02.yaml` keeping
+  robot 1's AMCL `initial_pose` (-7, 4) while amr02 spawns at pick_2 (-7, -4). AMCL spent the
+  run converging from 8 m away and the last leg failed with "Start occupied" inside a rack.
+  Fixed the initial pose to the real spawn.
+* Nav2 aborts are transient: the bridge now retries a failed leg with backoff
+  (2 s x attempt, max 5) before reporting order failure; `run_fleet_orders` requires
+  COMPLETED for every order.
+* `ros2 topic echo` YAML-escapes `std_msgs/String` payloads; state verification moved to the
+  state-file mirror. Bridge shutdown hardened (ExternalShutdownException, double-shutdown).
+
+Honest boundaries: odom distance is bridge-side integration (no wheel-slip model), battery is a
+coordinator fraction (not a electrical model), vehicleState is schema-shaped but transport is
+ROS topics, not MQTT (gate G-E remainder), and this remains simulation evidence only.
+
+## Exact next action
+
+Remaining Phase 4 items: VDA 5050 MQTT transport (gate G-E remainder — `vda5050_interfaces`
+only implements spec 2.0.0; v3 order/state codecs are done and schema-validated), RMF/LIF
+export verification against upstream tools, order API auth/TLS, and multi-host throughput
+characterisation.
