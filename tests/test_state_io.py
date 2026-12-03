@@ -135,6 +135,24 @@ class StateIoTests(unittest.TestCase):
         with self.assertRaises(StateFormatError):
             load_state(self.facility, bad)
 
+    def test_checksum_mismatch_rejected(self):
+        coordinator = self._coordinator()
+        save_state(coordinator, self.state_path)
+        data = json.loads(self.state_path.read_text("utf-8"))
+        data["tuning"]["min_battery"] = 0.99  # tamper, keep stale checksum
+        self.state_path.write_text(json.dumps(data), "utf-8")
+        with self.assertRaises(StateFormatError):
+            load_state(self.facility, self.state_path)
+
+    def test_legacy_file_without_checksum_loads(self):
+        coordinator = self._coordinator()
+        save_state(coordinator, self.state_path)
+        data = json.loads(self.state_path.read_text("utf-8"))
+        data.pop("checksum", None)  # pre-checksum format still loads
+        self.state_path.write_text(json.dumps(data), "utf-8")
+        restored = load_state(self.facility, self.state_path)
+        self.assertTrue(restored.orders or restored.robots)
+
     def test_newer_version_rejected(self):
         coordinator = self._coordinator()
         data = coordinator_to_dict(coordinator)

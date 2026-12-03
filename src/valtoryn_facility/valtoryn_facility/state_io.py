@@ -25,6 +25,8 @@ caller uses.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -36,6 +38,26 @@ from .facility_model import FacilityMap
 
 STATE_FORMAT = "valtoryn-fleet-state"
 STATE_VERSION = 1
+CHECKSUM_FIELD = "checksum"
+
+
+def _checksum(document: dict[str, Any]) -> str:
+    """SHA-256 over the canonical JSON of the document minus its checksum."""
+    payload = {k: v for k, v in document.items() if k != CHECKSUM_FIELD}
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _verify_checksum(document: dict[str, Any], path: Path) -> None:
+    recorded = document.get(CHECKSUM_FIELD)
+    if recorded is None:
+        return  # legacy file written before checksums existed
+    if not isinstance(recorded, str) or not hmac.compare_digest(
+        recorded, _checksum(document)
+    ):
+        raise StateFormatError(
+            f"{path}: state checksum mismatch — file is corrupt or tampered"
+        )
 
 
 class StateFormatError(ValueError):
@@ -304,9 +326,11 @@ def save_state(coordinator: FleetCoordinator, path: str | Path) -> Path:
     """Write coordinator state atomically (tmp file + replace)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    document = coordinator_to_dict(coordinator)
+    document[CHECKSUM_FIELD] = _checksum(document)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(
-        json.dumps(coordinator_to_dict(coordinator), indent=2, sort_keys=True),
+        json.dumps(document, indent=2, sort_keys=True),
         encoding="utf-8",
     )
     os.replace(tmp, path)
@@ -322,4 +346,5 @@ def load_state(facility: FacilityMap, path: str | Path) -> FleetCoordinator:
         raise
     except json.JSONDecodeError as exc:
         raise StateFormatError(f"{path}: invalid JSON: {exc}") from exc
+    _verify_checksum(data, path)
     return coordinator_from_dict(facility, data)
