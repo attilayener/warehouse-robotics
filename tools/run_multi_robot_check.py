@@ -208,6 +208,8 @@ def run_fleet_orders(setup: Path) -> bool:
             telemetry_ok = telemetry_ok and good
             print(f"  [{'PASS' if good else 'FAIL'}] fleet telemetry {rid}: "
                   f"stateOfCharge={soc}")
+            if not good:
+                print(f"    echo[{rid}]: {out.strip()[-300:] or '(empty)'}")
         return orders_ok and telemetry_ok
     finally:
         if bridge.poll() is None:

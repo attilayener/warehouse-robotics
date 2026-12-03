@@ -179,8 +179,10 @@ class FleetBridge(Node):
                 lambda msg, r=rid: self._odom_cb(r, msg),
                 QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT),
             )
+            # Latched like the facility map: a late-joining subscriber (e.g.
+            # a VDA master or ros2 topic echo) gets the latest state at once.
             self._state_pubs[rid] = self.create_publisher(
-                String, f"/fleet/{rid}/state", QoSProfile(depth=1)
+                String, f"/fleet/{rid}/state", latched
             )
         self.create_timer(1.0, self._publish_states)
 
@@ -261,6 +263,12 @@ class FleetBridge(Node):
 
     def _publish_states(self) -> None:
         """Emit a VDA 5050 v3 vehicleState JSON per robot (master-facing)."""
+        try:
+            self._publish_states_inner()
+        except Exception as exc:
+            self.get_logger().error(f"vehicleState publish failed: {exc}")
+
+    def _publish_states_inner(self) -> None:
         for robot_id, state in self._robots.items():
             order = self.coordinator.active_order(robot_id)
             charge = self.coordinator.charge_tasks.get(robot_id)
