@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 import urllib.request
@@ -71,7 +72,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--token",
         default=None,
-        help="bearer token required on all routes except /health (prefer --token-file)",
+        help="DEPRECATED: bearer token on the command line leaks via the "
+        "process list — use VALTORYN_API_TOKEN or --token-file instead",
     )
     parser.add_argument(
         "--token-file",
@@ -95,6 +97,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     token = args.token
+    if args.token:
+        print(
+            "WARNING: --token exposes the secret in the process list; "
+            "prefer VALTORYN_API_TOKEN or --token-file",
+            file=sys.stderr,
+        )
+    if token is None:
+        token = os.environ.get("VALTORYN_API_TOKEN") or None
     if args.token_file is not None:
         token = args.token_file.read_text(encoding="utf-8").splitlines()[0].strip()
     if args.token and args.token_file:
