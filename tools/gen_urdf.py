@@ -154,6 +154,8 @@ def generate(
         if backend == "physical":
             param_can = ET.SubElement(hw, "param", name="can_interface")
             param_can.text = "can0"
+            param_url = ET.SubElement(hw, "param", name="drive_daemon_url")
+            param_url.text = "tcp://127.0.0.1:7700"
 
     for suffix in WHEEL_POSITIONS:
         j = ET.SubElement(rc, "joint", name=link_name(f"wheel_{suffix}_joint"))

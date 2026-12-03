@@ -18,6 +18,7 @@ find_package(rclcpp_lifecycle REQUIRED)
 
 add_library(${PROJECT_NAME} SHARED
   src/diff_drive_hardware.cpp
+  src/drive_daemon_client.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PUBLIC

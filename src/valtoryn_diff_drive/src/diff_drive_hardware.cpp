@@ -33,21 +33,42 @@ CallbackReturn DiffDriveHardware::on_init(
     mock_hardware_ = true;  // Default to mock mode for safe simulation / bringup
   }
 
-  // Enforce fail-closed safety rule: physical backend is not yet implemented.
-  if (!mock_hardware_)
-  {
-    RCLCPP_FATAL(
-      rclcpp::get_logger("DiffDriveHardware"),
-      "Physical hardware backend (CAN / CiA 402) is not yet implemented. "
-      "Set <param name=\"mock_hardware\">true</param> for software loopback or "
-      "use gz_ros2_control/GazeboSimSystem for Gazebo simulation.");
-    return CallbackReturn::ERROR;
-  }
-
   auto can_it = info_.hardware_parameters.find("can_interface");
   if (can_it != info_.hardware_parameters.end())
   {
     can_interface_ = can_it->second;
+  }
+
+  // Physical backend via the Valtoryn drive daemon (ADR-014): the daemon
+  // owns the CAN bus; this component is a thin TCP client. Physical mode
+  // without a daemon URL still fails closed — raw CAN is not implemented.
+  auto url_it = info_.hardware_parameters.find("drive_daemon_url");
+  if (url_it != info_.hardware_parameters.end() && !url_it->second.empty())
+  {
+    drive_daemon_url_ = url_it->second;
+  }
+  auto timeout_it = info_.hardware_parameters.find("daemon_timeout_ms");
+  if (timeout_it != info_.hardware_parameters.end())
+  {
+    try
+    {
+      daemon_timeout_ms_ = std::stoi(timeout_it->second);
+    }
+    catch (const std::exception &)
+    {
+      daemon_timeout_ms_ = 2000;
+    }
+  }
+  physical_daemon_mode_ = !mock_hardware_;
+  if (physical_daemon_mode_ && drive_daemon_url_.empty())
+  {
+    RCLCPP_FATAL(
+      rclcpp::get_logger("DiffDriveHardware"),
+      "Physical backend requires <param name=\"drive_daemon_url\"> "
+      "(e.g. tcp://127.0.0.1:7700) for the Valtoryn drive daemon. "
+      "Raw CAN access is not implemented; set mock_hardware=true for "
+      "software loopback or use gz_ros2_control for Gazebo.");
+    return CallbackReturn::ERROR;
   }
 
   if (info_.joints.empty())
@@ -154,11 +175,46 @@ std::vector<hardware_interface::CommandInterface> DiffDriveHardware::export_comm
 
 CallbackReturn DiffDriveHardware::on_activate(const rclcpp_lifecycle::State & /*previous_state*/)
 {
+  if (physical_daemon_mode_)
+  {
+    try
+    {
+      daemon_client_.connect(drive_daemon_url_, daemon_timeout_ms_);
+    }
+    catch (const std::exception & e)
+    {
+      RCLCPP_ERROR(
+        rclcpp::get_logger("DiffDriveHardware"),
+        "Drive daemon connect failed: %s", e.what());
+      return CallbackReturn::ERROR;
+    }
+    if (!daemon_client_.enable())
+    {
+      RCLCPP_ERROR(
+        rclcpp::get_logger("DiffDriveHardware"),
+        "Drive daemon enable sequence failed; drives not in operation_enabled.");
+      daemon_client_.disconnect();
+      return CallbackReturn::ERROR;
+    }
+    last_feedback_.assign(joint_names_.size(), JointFeedback{});
+    daemon_activated_ = true;
+    for (size_t i = 0; i < joint_names_.size(); ++i)
+    {
+      hw_commands_[i] = 0.0;
+      hw_velocities_[i] = 0.0;
+    }
+    RCLCPP_INFO(
+      rclcpp::get_logger("DiffDriveHardware"),
+      "DiffDriveHardware activated (physical via drive daemon %s)",
+      drive_daemon_url_.c_str());
+    return CallbackReturn::SUCCESS;
+  }
+
   if (!mock_hardware_)
   {
     RCLCPP_FATAL(
       rclcpp::get_logger("DiffDriveHardware"),
-      "Cannot activate DiffDriveHardware: physical driver communication is unimplemented.");
+      "Cannot activate DiffDriveHardware: no valid backend configured.");
     return CallbackReturn::ERROR;
   }
 
@@ -173,6 +229,12 @@ CallbackReturn DiffDriveHardware::on_activate(const rclcpp_lifecycle::State & /*
 
 CallbackReturn DiffDriveHardware::on_deactivate(const rclcpp_lifecycle::State & /*previous_state*/)
 {
+  if (daemon_activated_)
+  {
+    daemon_client_.disable();
+    daemon_client_.disconnect();
+    daemon_activated_ = false;
+  }
   for (size_t i = 0; i < joint_names_.size(); ++i)
   {
     hw_commands_[i] = 0.0;
@@ -182,9 +244,45 @@ CallbackReturn DiffDriveHardware::on_deactivate(const rclcpp_lifecycle::State & 
   return CallbackReturn::SUCCESS;
 }
 
-hardware_interface::return_type DiffDriveHardware::read(
-  const rclcpp::Time & /*time*/, const rclcpp::Duration & period)
+CallbackReturn DiffDriveHardware::on_error(const rclcpp_lifecycle::State & /*previous_state*/)
 {
+  // Fail closed: drop the daemon link so no further commands can be sent.
+  if (daemon_activated_)
+  {
+    daemon_client_.disable();
+    daemon_client_.disconnect();
+    daemon_activated_ = false;
+  }
+  for (size_t i = 0; i < joint_names_.size(); ++i)
+  {
+    hw_commands_[i] = 0.0;
+    hw_velocities_[i] = 0.0;
+  }
+  return CallbackReturn::SUCCESS;
+}
+
+hardware_interface::return_type DiffDriveHardware::read(
+  const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
+{
+  if (physical_daemon_mode_)
+  {
+    if (!daemon_activated_) return hardware_interface::return_type::ERROR;
+    if (!daemon_client_.read_state(joint_names_, last_feedback_))
+    {
+      return hardware_interface::return_type::ERROR;
+    }
+    for (size_t i = 0; i < joint_names_.size(); ++i)
+    {
+      hw_positions_[i] = last_feedback_[i].position;
+      hw_velocities_[i] = last_feedback_[i].velocity;
+      if (last_feedback_[i].fault)
+      {
+        return hardware_interface::return_type::ERROR;
+      }
+    }
+    return hardware_interface::return_type::OK;
+  }
+
   if (!mock_hardware_)
   {
     return hardware_interface::return_type::ERROR;
@@ -208,6 +306,32 @@ hardware_interface::return_type DiffDriveHardware::read(
 hardware_interface::return_type DiffDriveHardware::write(
   const rclcpp::Time & /*time*/, const rclcpp::Duration & /*period*/)
 {
+  if (physical_daemon_mode_)
+  {
+    if (!daemon_activated_) return hardware_interface::return_type::ERROR;
+    // Clamp non-finite commands to zero — the daemon is the authority on
+    // limits, but NaN must never reach the wire.
+    std::vector<double> cmds(joint_names_.size(), 0.0);
+    for (size_t i = 0; i < joint_names_.size(); ++i)
+    {
+      cmds[i] = std::isfinite(hw_commands_[i]) ? hw_commands_[i] : 0.0;
+    }
+    if (!daemon_client_.command(joint_names_, cmds, last_feedback_))
+    {
+      return hardware_interface::return_type::ERROR;
+    }
+    for (size_t i = 0; i < joint_names_.size(); ++i)
+    {
+      hw_positions_[i] = last_feedback_[i].position;
+      hw_velocities_[i] = last_feedback_[i].velocity;
+      if (last_feedback_[i].fault)
+      {
+        return hardware_interface::return_type::ERROR;
+      }
+    }
+    return hardware_interface::return_type::OK;
+  }
+
   if (!mock_hardware_)
   {
     return hardware_interface::return_type::ERROR;
