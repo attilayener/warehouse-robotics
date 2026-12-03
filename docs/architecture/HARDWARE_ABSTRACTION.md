@@ -111,16 +111,18 @@ Every backend (real, Gazebo, mock, HIL) must implement the same interface set fo
 | Requirement | Detail |
 |---|---|
 | Declarative backend selection | Selected in robot configuration via `target.backend` enum (`mock`, `gazebo`, `physical`) |
-| Plugin mapping in URDF generator | `mock`: `<plugin>valtoryn_diff_drive/DiffDriveHardware</plugin>` with `mock_hardware: true`.<br>`gazebo`: `<plugin>gz_ros2_control/GazeboSimSystem</plugin>` with `<gazebo>` system plugin.<br>`physical`: `<plugin>valtoryn_diff_drive/DiffDriveHardware</plugin>` with `mock_hardware: false`. |
+| Plugin mapping in URDF generator | `mock`: `<plugin>valtoryn_diff_drive/DiffDriveHardware</plugin>` with `mock_hardware: true`.<br>`gazebo`: `<plugin>gz_ros2_control/GazeboSimSystem</plugin>` with `<gazebo>` system plugin.<br>`physical`: `<plugin>valtoryn_diff_drive/DiffDriveHardware</plugin>` with `mock_hardware: false` + `drive_daemon_url` (ADR-014: thin TCP client of the Valtoryn drive daemon, which owns the CAN bus). |
 | Same command/state interface names, types, units, limits | Limits enforced identically (mock may relax for testability, declared in config) |
 | Same lifecycle semantics | configure→activate→read/write→deactivate→cleanup; error→FINALIZED |
-| Fail-closed physical safety | Unsupported or unconfigured physical backends return `CallbackReturn::ERROR` during configuration/activation and `return_type::ERROR` during read/write to prevent unauthorized or fabricated physical execution |
+| Fail-closed physical safety | Physical mode connects to the drive daemon and runs the CiA 402 enable sequence on activate; connect/enable/protocol failures and drive fault flags return `CallbackReturn::ERROR` / `return_type::ERROR` — no fabricated motion. Without `drive_daemon_url` physical mode still fails closed at configure. |
 | Same diagnostics topics | Simulator reports simulated faults through the same path |
 | Determinism label | Real: physical; sim: statistical (N-run gates per R05 §5.7) |
 
 Mock hardware (`valtoryn_diff_drive/DiffDriveHardware` with loopback) enables controller and launch testing without
 hardware; it is the default backend for CI unit and integration tiers. Gazebo physics simulation is supported via
-the standard `gz_ros2_control` system plugin. Physical hardware mode fails closed until genuine CAN drivers are wired.
+the standard `gz_ros2_control` system plugin. The physical backend (Phase 5, ADR-014) delegates the CAN bus to the
+`valtoryn_drive` daemon (`socketcan:` or `virtual:` bus) and exchanges joint commands/state over a localhost
+JSON-lines TCP endpoint; `tools/run_hil_check.py` exercises the identical path against virtual CiA 402 drives.
 
 ## 9. Error handling contract
 

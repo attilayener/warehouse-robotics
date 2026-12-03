@@ -714,3 +714,40 @@ Each audit finding was fixed on a dedicated branch and merged via its own PR:
 CI green on `main` @ `ae5e39f` (run 47023799666). Issues #6–#11 all closed.
 Remaining Phase 4 externals unchanged: VDA live-master interop, RMF/LIF verification
 against upstream tools, multi-host throughput characterization.
+
+## Phase 5 — hardware bring-up: software deliverables (in progress)
+
+Started 2026-12-04. All work targets ROS 2 Jazzy (G-A decided, ADR-013).
+
+**Decisions recorded:**
+- ADR-013: ROS 2 Jazzy Jalisco pin for Phase 5 (supersedes ADR-002 conditional)
+- ADR-014: CiA 402/CANopen via Valtoryn drive daemon as primary drive backend;
+  `ros2_canopen` evaluated and deferred (self-declared not production-ready,
+  though released for Jazzy)
+- HA-2: `ChassisInfo.msg` + `ChassisCalibration.msg` define the chassis contract
+
+**Implemented (all unit-tested offline):**
+- `src/valtoryn_drive` — CiA 402/CANopen codec (expedited SDO, NMT, heartbeat,
+  RPDO1/TPDO1/TPDO2), VirtualCanBus, VirtualCiA402Drive (state machine, SDO
+  OD, PDO feedback, first-order velocity plant, encoder quantisation/noise,
+  fault injection + EMCY), DriveDaemon serving joint I/O over JSON-lines TCP.
+  19 tests.
+- `tools/run_hil_check.py` — software HIL rig: real daemon TCP endpoint,
+  velocity profile, measured-odometry integration, URDF↔daemon interface
+  parity. Steady-state tracking ~2.5e-5. Evidence: SOFTWARE HIL (E1).
+- `tools/allan_variance.py` + `tools/umbmark.py` + parameter registry
+  (`schemas/parameter-registry.schema.json`, `config/parameters/` seed,
+  `tools/check_params.py`). 8 tests; UMBmark estimator recovers injected
+  Kx/A (Ky degenerate for pure diff drive, as theory predicts).
+- `src/valtoryn_safety` — read-only safety-domain gate (ALLOW/ALLOW_DEGRADED/
+  DENY, fail-safe on stale/missing state) + ROS monitor node. 10 tests.
+- `DiffDriveHardware` physical backend: TCP client of the drive daemon,
+  CiA 402 enable on activate, per-cycle command/state exchange, fail-closed
+  on transport/protocol/fault. `gen_urdf` emits `drive_daemon_url`.
+
+**Hardware-gated (cannot be done from this host — issues filed):**
+- Physical CAN bench validation of codec/daemon against a real CiA 402 drive
+- IMU driver integration + Allan variance on real sensor (BMI088-class)
+- Safety-domain physical channel (HA-6 owned by safety workstream)
+- MCU↔compute link decision (HA-5)
+- Hardware procurement itself
