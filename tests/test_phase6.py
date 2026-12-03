@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 6 tests: second variant, C3 identity gate, VDA factsheet, E3 metrics.
+"""Phase 6 tests: second variant, C3 identity gate, VDA factsheet, E3 metrics, E4 site pilot.
 
 Run: python -m unittest tests.test_phase6 -v
 """
@@ -22,6 +22,7 @@ import check_config  # noqa: E402
 import check_identity  # noqa: E402
 import eval_run  # noqa: E402
 import gen_urdf  # noqa: E402
+import site_pilot_eval  # noqa: E402
 import yaml  # noqa: E402
 from valtoryn_facility import exporters  # noqa: E402
 
@@ -216,6 +217,107 @@ class TestEvalRun(unittest.TestCase):
         report = json.loads(buf.getvalue())
         self.assertIn("concrete", report["overall"]["per_floor"])
         self.assertIn("asphalt", report["overall"]["per_floor"])
+
+
+def _write_jsonl(rows: list[dict]) -> Path:
+    f = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8")
+    for row in rows:
+        f.write(json.dumps(row) + "\n")
+    f.close()
+    return Path(f.name)
+
+
+class TestE4SitePilot(unittest.TestCase):
+    """E4 site claims are fail-closed and never derived from simulation data."""
+
+    def _missions(self, source: str, durations: list[float], wait: float = 0.0) -> list[dict]:
+        return [
+            {"task_id": f"task-{i}", "source": source, "duration_s": d,
+             "success": True, "wait_s": wait, "deadlocks": 0}
+            for i, d in enumerate(durations)
+        ]
+
+    def test_matching_logs_produce_e4_claim(self):
+        site = self._missions("site", [100.0, 102.0, 101.0])
+        sim = self._missions("simulated", [101.0, 101.0, 100.0])
+        report = site_pilot_eval.evaluate(site, sim, evidence="E4", safety_case="SC-001")
+        self.assertTrue(report["claim_allowed"], report["claim_blockers"])
+        self.assertEqual(report["verdict"], "match")
+        self.assertAlmostEqual(report["kpis"]["duration_s"]["site"]["mean"], 101.0)
+        self.assertTrue(report["kpis"]["success"]["intervals_overlap"])
+        self.assertEqual(report["paired"]["paired_missions"], 3)
+        self.assertTrue(report["paired"]["duration_s_delta"]["spans_zero"])
+
+    def test_simulation_log_in_site_slot_is_refused(self):
+        site = self._missions("simulated", [100.0, 101.0])
+        sim = self._missions("simulated", [100.0, 101.0])
+        report = site_pilot_eval.evaluate(site, sim, evidence="E4", safety_case="SC-001")
+        self.assertFalse(report["claim_allowed"])
+        self.assertNotIn("kpis", report)
+        self.assertTrue(any("labelled 'simulated'" in b for b in report["claim_blockers"]))
+
+    def test_sim_log_in_site_slot_is_refused(self):
+        site = self._missions("sim", [100.0])
+        sim = self._missions("sim", [100.0])
+        report = site_pilot_eval.evaluate(site, sim, evidence="E4", safety_case="SC-001")
+        self.assertFalse(report["claim_allowed"])
+
+    def test_missing_safety_case_is_refused(self):
+        site = self._missions("site", [100.0, 101.0])
+        sim = self._missions("sim", [100.0, 101.0])
+        report = site_pilot_eval.evaluate(site, sim, evidence="E4")
+        self.assertFalse(report["claim_allowed"])
+        self.assertTrue(any("safety-case" in b for b in report["claim_blockers"]))
+
+    def test_lower_evidence_level_is_refused(self):
+        site = self._missions("site", [100.0, 101.0])
+        sim = self._missions("sim", [100.0, 101.0])
+        report = site_pilot_eval.evaluate(site, sim, evidence="E3", safety_case="SC-001")
+        self.assertFalse(report["claim_allowed"])
+        self.assertTrue(any("E3" in b for b in report["claim_blockers"]))
+
+    def test_divergence_is_reported_not_hidden(self):
+        site = self._missions("site", [300.0, 305.0, 310.0])
+        sim = self._missions("sim", [100.0, 101.0, 99.0])
+        report = site_pilot_eval.evaluate(site, sim, evidence="E4", safety_case="SC-001")
+        self.assertTrue(report["claim_allowed"])
+        self.assertEqual(report["verdict"], "divergent")
+        self.assertFalse(report["kpis"]["duration_s"]["intervals_overlap"])
+        self.assertFalse(report["paired"]["duration_s_delta"]["spans_zero"])
+
+    def test_duplicate_mission_keys_are_refused(self):
+        site = self._missions("site", [100.0, 100.0])
+        site.append(dict(site[0]))
+        sim = [self._missions("sim", [100.0])[0]]
+        report = site_pilot_eval.evaluate(site, sim, evidence="E4", safety_case="SC-001")
+        self.assertFalse(report["claim_allowed"])
+        self.assertTrue(any("duplicate" in b for b in report["claim_blockers"]))
+
+    def test_paired_deltas_need_shared_tasks(self):
+        site = self._missions("site", [100.0, 100.0])
+        sim = [{"task_id": "other-task", "source": "sim", "duration_s": 100.0,
+                "success": True}]
+        report = site_pilot_eval.evaluate(site, sim, evidence="E4", safety_case="SC-001")
+        self.assertEqual(report["paired"]["paired_missions"], 0)
+        self.assertNotIn("duration_s_delta", report["paired"])
+
+    def test_cli_exit_codes_and_schema_errors(self):
+        site = _write_jsonl(self._missions("site", [100.0, 101.0]))
+        sim = _write_jsonl(self._missions("sim", [100.0, 101.0]))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = site_pilot_eval.main([str(site), "--sim", str(sim),
+                                         "--evidence", "E4"])
+        self.assertEqual(code, 2)  # no safety-case reference
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = site_pilot_eval.main([str(site), "--sim", str(sim),
+                                         "--evidence", "E4",
+                                         "--safety-case", "SC-001"])
+        self.assertEqual(code, 0)
+
+        bad = _write_jsonl([{"task_id": "t", "source": "site", "duration_s": 1.0}])
+        with self.assertRaises(SystemExit):
+            site_pilot_eval.load_jsonl(str(bad))
 
 
 if __name__ == "__main__":

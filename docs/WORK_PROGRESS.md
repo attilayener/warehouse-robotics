@@ -809,3 +809,28 @@ floats where sample dicts were expected — both fixed by splitting
 **Hardware/site-gated remainder (issues to file):** physical E3 validation
 runs with ground truth + payload/floor series, E4 site pilot, F-dimension
 thresholds from measured data, live-master VDA factsheet consumers.
+
+## Phase 6 — E4 site pilot protocol and evidence gate
+
+`docs/engineering/SITE_PILOT.md` defines the E4 site pilot: prerequisites
+(Phase 5 acceptance, physical E3 data, written site agreement, ISO 3691-4
+safety-case sign-off, site survey, matched logging), the mission-log schema,
+the bounded validated domain, gates SP-G1..SP-G4 and the exit criteria. The
+pilot itself remains blocked on hardware, site access and the safety-case
+workstream; no site evidence exists and none is claimed.
+
+`tools/site_pilot_eval.py` is the supporting software scope: it compares a
+site mission log with the same task mix replayed in simulation and reports
+success rate, duration, wait and deadlock KPIs with n / stdev / 95 %
+intervals, interval-overlap verdicts, and paired per-task differences. The
+claim gate is fail-closed — a claim requires `--evidence E4`, every site
+record labelled `site`/`physical`, an explicit `--safety-case` reference, and
+no duplicate mission keys — so a Gazebo fleet run copied into the site slot
+is refused rather than relabelled. Divergence is reported as a finding
+(`verdict: divergent`), not hidden; thresholds stay an input (VS-1).
+
+**Tests:** 9 new `TestE4SitePilot` cases in `tests/test_phase6.py`.
+
+**Still open for E4:** the pilot execution and its data, F-dimension
+thresholds from that data, and the safety-case reference that makes any
+deployment claim permissible.
