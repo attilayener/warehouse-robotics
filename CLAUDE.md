@@ -51,8 +51,9 @@ collaborators, organization membership or ownership. The owner is the sole proje
   - **[REC]** Valtoryn recommendation or proposal
   - **[UNRESOLVED]** not established
 - Keep the status taxonomy explicit: *confirmed requirement* / *proposed architecture* / *implemented* /
-  *simulated* / *physically validated*. At the time of writing, nothing is implemented, simulated or physically
-  validated.
+  *build-tested* / *simulated* / *physically validated*. Use
+  `docs/engineering/IMPLEMENTATION_STATUS.md` as the current baseline and verify it against source and CI before
+  editing any status claim. Never copy an old status statement forward without checking it.
 - Passing simulation tests is never physical safety certification. Nothing in this project is safety-rated unless a
   qualified third-party assessment says so and that assessment is linked from the repository.
 

@@ -3,7 +3,7 @@
 > **Reading note:** this is a chronological engineering log. Older sections are snapshots from the date they were written; their statements about “remaining” or “not implemented” work may be superseded by later entries. For the current baseline, use [IMPLEMENTATION_STATUS.md](engineering/IMPLEMENTATION_STATUS.md) and [DEVELOPMENT_ROADMAP.md](engineering/DEVELOPMENT_ROADMAP.md).
 
 > Persistent checkpoint for multi-session work. Update after each completed milestone.
-> Last updated: 2026-12-02.
+> Last updated: 2026-12-03.
 
 ## Phase 4 closure work — charging model + state persistence (2026-12-02)
 

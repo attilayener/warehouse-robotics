@@ -1,10 +1,10 @@
 """Valtoryn drive daemon: owns the CAN bus and serves joint I/O.
 
-The daemon is the single owner of the CAN bus on a robot (ADR-014). It
-hosts one node per actuated joint — a :class:`VirtualCiA402Drive` on the
-virtual bus (HIL/sim) or a physical CiA 402 drive on socketcan — and
-exposes a JSON-lines TCP endpoint that the ros2_control hardware
-component uses as its backend.
+The daemon currently owns an in-process virtual CAN bus and one
+VirtualCiA402Drive per actuated joint. It exposes a JSON-lines TCP
+endpoint used by the ROS 2 hardware component and the software HIL
+runner. A physical SocketCAN/CiA 402 drive adapter is not implemented;
+non-virtual bus specifications are rejected explicitly.
 
 Endpoint protocol (one JSON object per line, TCP):
 
