@@ -56,6 +56,24 @@ TERMINAL_STATES = {
 
 
 @dataclass
+class ChargeTask:
+    """Internal charge dispatch for one robot (not a WMS order).
+
+    The robot reserves a lane route to the nearest reachable charging station,
+    docks on arrival, and recharges only while ``tick`` advances simulated
+    time. It is released back to the available pool once battery reaches
+    ``charge_resume`` (hysteresis above ``charge_threshold`` so a robot does
+    not oscillate between charging and dispatch)."""
+
+    robot_id: str
+    charge_node: str
+    node_ids: tuple[str, ...]
+    started_at: float = 0.0
+    docked: bool = False
+    docked_at: float | None = None
+
+
+@dataclass
 class Order:
     order_id: str
     idempotency_key: str
@@ -110,11 +128,17 @@ class FleetCoordinator:
         robots: dict[str, RobotState],
         min_battery: float = DEFAULT_MIN_BATTERY,
         battery_range_m: float = 400.0,
+        charge_threshold: float = 0.30,
+        charge_resume: float = 0.80,
+        charge_rate: float = 0.01,
     ) -> None:
         self.facility = facility
         self.robots = robots
         self.min_battery = min_battery
         self.battery_range_m = battery_range_m
+        self.charge_threshold = charge_threshold
+        self.charge_resume = charge_resume
+        self.charge_rate = charge_rate
         self.orders: list[Order] = []
         self.node_owner: dict[str, str] = {}
         self.edge_owner: dict[str, str] = {}
@@ -131,6 +155,7 @@ class FleetCoordinator:
         self._pending: list[Order] = []
         self._active: dict[str, Order] = {}
         self._offline_completions: dict[str, float] = {}
+        self.charge_tasks: dict[str, ChargeTask] = {}
         self.events: list[str] = []
 
     # ---- intake -------------------------------------------------------
@@ -172,9 +197,25 @@ class FleetCoordinator:
         pending.sort(key=lambda o: (-o.request.priority, o.created_at, o.order_id))
         for order in pending:
             assignment = select_robot(
-                order.request, self.robots, self.facility, self.min_battery
+                order.request,
+                self.robots,
+                self.facility,
+                self.min_battery,
+                blocked_nodes=self.node_owner,
+                blocked_edges=self.edge_owner,
+                low_battery_retryable=self._has_chargers(),
+                recovering=self.charge_tasks.keys(),
             )
             if isinstance(assignment, Rejection):
+                if assignment.retryable:
+                    # Transient denial (busy robot, low battery, lanes reserved
+                    # by another robot): keep the order queued for the next
+                    # dispatch pass instead of rejecting it permanently.
+                    order.queue_detail = assignment.detail
+                    order.history.append(
+                        f"t={t:.2f} queued: {assignment.detail}"
+                    )
+                    continue
                 order.state = OrderState.REJECTED
                 order.rejection_reason = assignment.reason
                 order.rejection_detail = assignment.detail
@@ -278,6 +319,120 @@ class FleetCoordinator:
         self.route_index[robot_id] = index
         self.robots[robot_id].at_node = node_id
 
+        task = self.charge_tasks.get(robot_id)
+        if (
+            task is not None
+            and not task.docked
+            and node_id == task.charge_node
+            and index == len(route) - 1
+        ):
+            task.docked = True
+            task.docked_at = t
+            self._log(t, f"{robot_id} docked at charger node {node_id}")
+
+    # ---- charging -----------------------------------------------------
+    def _has_chargers(self) -> bool:
+        return any(
+            asset.available and asset.parent_node in self.facility.nodes
+            for asset in self.facility.assets_of_type("charging_station")
+        )
+
+    def maybe_send_to_charge(self, robot_id: str, t: float = 0.0) -> bool:
+        """Dispatch an idle, low-battery robot to the nearest reachable charger.
+
+        Returns True when a charge route was reserved. The robot keeps its
+        normal lane reservations while driving to the station, so charging
+        obeys the same traffic rules as order work. A robot already at a
+        charger node docks immediately; one with an empty battery (0%) is
+        stranded and is left alone rather than sent driving on nothing."""
+        robot = self.robots.get(robot_id)
+        if robot is None:
+            return False
+        if (
+            not robot.available
+            or robot_id in self.offline
+            or robot_id in self._active
+            or robot_id in self.charge_tasks
+        ):
+            return False
+        if not (0.0 < robot.battery < self.charge_threshold):
+            return False
+
+        # Charger contention: a charger node hosts at most one robot — skip
+        # nodes already claimed by another robot's charge task (docked or
+        # still en route).
+        claimed = {
+            task.charge_node
+            for rid, task in self.charge_tasks.items()
+            if rid != robot_id
+        }
+        best: tuple[str, Any] | None = None
+        for asset in self.facility.assets_of_type("charging_station"):
+            if not asset.available or asset.parent_node not in self.facility.nodes:
+                continue
+            node_id = asset.parent_node
+            if node_id in claimed:
+                continue
+            route = self.facility.shortest_path(
+                robot.at_node,
+                node_id,
+                blocked_nodes=self.node_owner,
+                blocked_edges=self.edge_owner,
+            )
+            if route is not None and (
+                best is None or route.duration < best[1].duration
+            ):
+                best = (node_id, route)
+        if best is None:
+            return False
+
+        charge_node, route = best
+        if not self._try_reserve(robot_id, route.node_ids, route.edge_ids):
+            return False
+
+        robot.available = False
+        self.routes[robot_id] = route.node_ids
+        self.route_edges[robot_id] = route.edge_ids
+        self.route_index[robot_id] = 0
+        task = ChargeTask(
+            robot_id=robot_id,
+            charge_node=charge_node,
+            node_ids=route.node_ids,
+            started_at=t,
+            docked=not route.edge_ids,
+            docked_at=t if not route.edge_ids else None,
+        )
+        self.charge_tasks[robot_id] = task
+        self._log(
+            t,
+            f"{robot_id} dispatched to charger at {charge_node} "
+            f"(battery {robot.battery:.0%})",
+        )
+        return True
+
+    def tick(self, dt: float, t: float = 0.0) -> None:
+        """Advance charging for docked robots by ``dt`` seconds of sim time.
+
+        Callers without a simulation clock (e.g. a live robot gateway) drive
+        this explicitly; the coordinator itself has no wall-clock assumption."""
+        if dt <= 0:
+            return
+        for robot_id, task in list(self.charge_tasks.items()):
+            if not task.docked:
+                continue
+            robot = self.robots[robot_id]
+            robot.battery = min(1.0, robot.battery + self.charge_rate * dt)
+            if robot.battery >= self.charge_resume:
+                self._release(robot_id)
+                robot.available = True
+                self.routes.pop(robot_id, None)
+                self.route_edges.pop(robot_id, None)
+                self.route_index.pop(robot_id, None)
+                self.charge_tasks.pop(robot_id, None)
+                self._log(
+                    t, f"{robot_id} charged to {robot.battery:.0%}; back in service"
+                )
+
     def consume_distance(self, robot_id: str, distance: float) -> None:
         robot = self.robots[robot_id]
         robot.battery = max(0.0, robot.battery - distance / self.battery_range_m)
@@ -342,6 +497,7 @@ class FleetCoordinator:
                 self.routes.pop(order.robot_id, None)
                 self.route_edges.pop(order.robot_id, None)
                 self.route_index.pop(order.robot_id, None)
+                self._offline_completions.pop(order.robot_id, None)
             self._log(t, f"{order_id} needs verification")
             return order
         if confirmed:
@@ -357,6 +513,10 @@ class FleetCoordinator:
             self._release(order.robot_id)
             self.robots[order.robot_id].available = True
             self._active.pop(order.robot_id, None)
+            self.routes.pop(order.robot_id, None)
+            self.route_edges.pop(order.robot_id, None)
+            self.route_index.pop(order.robot_id, None)
+            self._offline_completions.pop(order.robot_id, None)
         self._log(t, f"{order_id} failed")
         return order
 
@@ -417,6 +577,12 @@ class FleetCoordinator:
                     "available": robot.available,
                     "battery": round(robot.battery, 4),
                     "offline": robot_id in self.offline,
+                    "charging": robot_id in self.charge_tasks,
+                    "charge_docked": (
+                        self.charge_tasks[robot_id].docked
+                        if robot_id in self.charge_tasks
+                        else False
+                    ),
                 }
                 for robot_id, robot in sorted(self.robots.items())
             },

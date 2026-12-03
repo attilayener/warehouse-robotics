@@ -105,7 +105,8 @@ jobs:
             ros-jazzy-nav2-bringup \
             ros-jazzy-slam-toolbox \
             ros-jazzy-ros-gz \
-            ros-jazzy-gz-ros2-control
+            ros-jazzy-gz-ros2-control \
+            ros-jazzy-topic-tools
 
       - name: Build workspace with colcon
         run: |
@@ -118,6 +119,12 @@ jobs:
           . install/setup.sh
           python3 tools/run_scenarios.py --runs 3
 
+      - name: Run two-robot fleet bring-up check
+        run: |
+          . /opt/ros/jazzy/setup.sh
+          . install/setup.sh
+          python3 tools/run_multi_robot_check.py --timeout 180
+
       - name: Archive simulation scenario results and logs
         uses: actions/upload-artifact@v4
         if: always()
@@ -127,5 +134,8 @@ jobs:
             generated/scenario_report.json
             generated/scenario_metrics.json
             generated/warehouse_sim.log
+            generated/fleet_sim.log
             generated/ref-amr-diff-v1_gazebo.urdf
+            generated/ref-amr02_gazebo.urdf
             generated/fleet_report.json
+            generated/fleet_bridge.log

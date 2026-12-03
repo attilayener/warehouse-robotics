@@ -66,8 +66,21 @@ def generate(
     config: dict,
     backend_override: str | None = None,
     controllers_file: str | None = None,
+    namespace: str | None = None,
 ) -> ET.Element:
     robot = ET.Element("robot", name=config["robot"]["id"])
+
+    # Optional link/joint/frame prefix for multi-robot simulation: every link,
+    # joint, frame_id, sensor topic and plugin remap is namespaced so two
+    # robots in one Gazebo world publish disjoint TF trees and topics.
+    ns = (namespace or "").strip().strip("/")
+    pfx = f"{ns}_" if ns else ""
+
+    def link_name(base: str) -> str:
+        return f"{pfx}{base}"
+
+    def topic_name(base: str) -> str:
+        return f"/{ns}/{base.lstrip('/')}" if ns else base
 
     # Materials
     mat = ET.SubElement(robot, "material", name="valtoryn_dark")
@@ -88,7 +101,7 @@ def generate(
     chassis_l, chassis_w, chassis_h = 0.8, sep + 0.2, 0.25
 
     # base_link (origin of robot; chassis module sits at its own pose)
-    base = ET.SubElement(robot, "link", name="base_link")
+    base = ET.SubElement(robot, "link", name=link_name("base_link"))
     cp = base.find("visual") if base.find("visual") is not None else ET.SubElement(base, "visual")
     ET.SubElement(cp, "origin", xyz=f"0 0 {fmt(wheel_r + chassis_h / 2)}", rpy="0 0 0")
     cg = ET.SubElement(cp, "geometry")
@@ -102,12 +115,14 @@ def generate(
 
     # wheel links + continuous joints
     for suffix, (sx, sy) in WHEEL_POSITIONS.items():
-        link = ET.SubElement(robot, "link", name=f"wheel_{suffix}_link")
+        w_link = link_name(f"wheel_{suffix}_link")
+        w_joint = link_name(f"wheel_{suffix}_joint")
+        link = ET.SubElement(robot, "link", name=w_link)
         cylinder_geom(link, wheel_r, wheel_w)
         inertial_mass_xml(link, mass=2.5, ix=0.005, iy=0.009, iz=0.005)  # [EST] wheel inertia
-        joint = ET.SubElement(robot, "joint", name=f"wheel_{suffix}_joint", type="continuous")
-        ET.SubElement(joint, "parent", link="base_link")
-        ET.SubElement(joint, "child", link=f"wheel_{suffix}_link")
+        joint = ET.SubElement(robot, "joint", name=w_joint, type="continuous")
+        ET.SubElement(joint, "parent", link=link_name("base_link"))
+        ET.SubElement(joint, "child", link=w_link)
         ET.SubElement(
             joint, "origin",
             xyz=f"{fmt(sx * half_base)} {fmt(sy * half_sep)} {fmt(wheel_r)}",
@@ -139,9 +154,11 @@ def generate(
         if backend == "physical":
             param_can = ET.SubElement(hw, "param", name="can_interface")
             param_can.text = "can0"
+            param_url = ET.SubElement(hw, "param", name="drive_daemon_url")
+            param_url.text = "tcp://127.0.0.1:7700"
 
     for suffix in WHEEL_POSITIONS:
-        j = ET.SubElement(rc, "joint", name=f"wheel_{suffix}_joint")
+        j = ET.SubElement(rc, "joint", name=link_name(f"wheel_{suffix}_joint"))
         ET.SubElement(j, "command_interface", name="velocity")
         ET.SubElement(j, "state_interface", name="position")
         ET.SubElement(j, "state_interface", name="velocity")
@@ -153,11 +170,11 @@ def generate(
     ]
     for sm in sensor_mods:
         sp = sm.get("parameters", {})
-        frame_id = sp.get("frame_id", "laser_link")
-        parent_frame = sm.get("parent_frame", "base_link")
+        frame_id = link_name(sp.get("frame_id", "laser_link"))
+        parent_frame = link_name(sm.get("parent_frame", "base_link"))
         pose_xyz = sm.get("pose", {}).get("xyz", [0.38, 0.0, 0.42])
         pose_rpy = sm.get("pose", {}).get("rpy", [0.0, 0.0, 0.0])
-        topic = sp.get("topic", "/scan").lstrip("/")
+        topic = topic_name(sp.get("topic", "/scan"))
         update_rate = sp.get("update_rate", 10.0)
         min_range = sp.get("min_range", 0.12)
         max_range = sp.get("max_range", 12.0)
@@ -193,7 +210,7 @@ def generate(
             ET.SubElement(gz_sensor, "pose").text = "0 0 0 0 0 0"
             ET.SubElement(gz_sensor, "update_rate").text = str(fmt(update_rate))
             ET.SubElement(gz_sensor, "visualize").text = "false"
-            ET.SubElement(gz_sensor, "topic").text = topic
+            ET.SubElement(gz_sensor, "topic").text = topic.lstrip("/")
             ET.SubElement(gz_sensor, "gz_frame_id").text = frame_id
             lidar_el = ET.SubElement(gz_sensor, "lidar")
             scan_el = ET.SubElement(lidar_el, "scan")
@@ -217,7 +234,7 @@ def generate(
     # with fdir1 = "1 0 0" along wheel rolling direction and mu1 = 0.8 for strong forward traction.
     if backend == "gazebo":
         for suffix in WHEEL_POSITIONS:
-            gz_wheel = ET.SubElement(robot, "gazebo", reference=f"wheel_{suffix}_link")
+            gz_wheel = ET.SubElement(robot, "gazebo", reference=link_name(f"wheel_{suffix}_link"))
             ET.SubElement(gz_wheel, "mu1").text = "0.8"
             ET.SubElement(gz_wheel, "mu2").text = "0.05"
             ET.SubElement(gz_wheel, "fdir1").text = "1 0 0"
@@ -235,6 +252,13 @@ def generate(
         )
         param_el = ET.SubElement(p_el, "parameters")
         param_el.text = controllers_file or str(ROOT / "src" / "valtoryn_bringup" / "config" / "controllers.yaml")
+        if ns:
+            # Multi-robot: the plugin's controller_manager joins the robot
+            # namespace so its odom/joint_states/cmd_vel topics resolve under
+            # it. /tf and /tf_static intentionally stay global — the shared
+            # TF tree is disambiguated by the prefixed link/frame names.
+            ros_el = ET.SubElement(p_el, "ros")
+            ET.SubElement(ros_el, "namespace").text = ns
 
     return robot
 
@@ -247,8 +271,14 @@ def main() -> int:
     out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else None
     backend = sys.argv[sys.argv.index("--backend") + 1] if "--backend" in sys.argv else None
     params = sys.argv[sys.argv.index("--params") + 1] if "--params" in sys.argv else None
+    namespace = sys.argv[sys.argv.index("--namespace") + 1] if "--namespace" in sys.argv else None
     config = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
-    urdf = generate(config, backend_override=backend, controllers_file=params)
+    urdf = generate(
+        config,
+        backend_override=backend,
+        controllers_file=params,
+        namespace=namespace,
+    )
     ET.indent(urdf, space="  ")
     text = ET.tostring(urdf, encoding="unicode")
     text = '<?xml version="1.0"?>\n<!-- Generated by tools/gen_urdf.py from ' + cfg_path.name + \

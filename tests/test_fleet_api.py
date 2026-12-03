@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -420,6 +421,180 @@ class ApiTestCase(unittest.TestCase):
 
         status, listed = self.request("GET", "/orders")
         self.assertEqual(listed["count"], 1)
+
+
+class ApiAuthTestCase(unittest.TestCase):
+    """Bearer-token auth on the fleet API (health stays open)."""
+
+    TOKEN = "test-token-123"
+
+    def setUp(self) -> None:
+        self.facility = load_facility()
+        self.coordinator = FleetCoordinator(self.facility, build_fleet())
+        self.service = OrderService(
+            self.facility, self.coordinator, clock=lambda: 0.0
+        )
+        self.server = make_server(
+            self.service, host="127.0.0.1", port=0, log=None,
+            auth_token=self.TOKEN,
+        )
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, daemon=True
+        )
+        self.thread.start()
+        host, port = self.server.server_address[:2]
+        self.base = f"http://{host}:{port}{API_PREFIX}"
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        token: str | None = None,
+    ) -> tuple[int, dict]:
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Content-Type": "application/json"}
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
+        request = urllib.request.Request(
+            self.base + path, data=data, method=method, headers=headers
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                return response.status, json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as exc:
+            payload = exc.read()
+            return exc.code, json.loads(payload) if payload.strip() else {}
+
+    def test_health_is_open_without_token(self) -> None:
+        status, _ = self.request("GET", "/health")
+        self.assertEqual(status, 200)
+
+    def test_routes_require_token(self) -> None:
+        status, payload = self.request("GET", "/orders")
+        self.assertEqual(status, 401)
+        self.assertEqual(payload["error"]["code"], "UNAUTHORIZED")
+
+    def test_wrong_token_is_rejected(self) -> None:
+        status, _ = self.request("GET", "/orders", token="wrong")
+        self.assertEqual(status, 401)
+
+    def test_valid_token_is_accepted(self) -> None:
+        status, payload = self.request("GET", "/orders", token=self.TOKEN)
+        self.assertEqual(status, 200)
+        self.assertIn("orders", payload)
+
+    def test_token_protects_writes_too(self) -> None:
+        body = {
+            "order_id": "auth-1",
+            "task_type": "move_pallet",
+            "required_capabilities": MOVE_CAPS,
+            "pickup_node": "pick_1",
+            "dropoff_node": "drop_1",
+        }
+        status, _ = self.request("POST", "/orders", body)
+        self.assertEqual(status, 401)
+        status, _ = self.request(
+            "POST", "/orders", body,
+            token=self.TOKEN,
+        )
+        # No Idempotency-Key -> still a contract error, but auth passed.
+        self.assertNotEqual(status, 401)
+
+
+class ApiRateLimitTestCase(unittest.TestCase):
+    """Token-bucket rate limiting on the fleet API."""
+
+    def setUp(self) -> None:
+        self.facility = load_facility()
+        self.coordinator = FleetCoordinator(self.facility, build_fleet())
+        self.service = OrderService(
+            self.facility, self.coordinator, clock=lambda: 0.0
+        )
+        self.server = make_server(
+            self.service, host="127.0.0.1", port=0, log=None,
+            rate_limit=2.0,
+        )
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, daemon=True
+        )
+        self.thread.start()
+        host, port = self.server.server_address[:2]
+        self.base = f"http://{host}:{port}{API_PREFIX}"
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def test_burst_then_429(self) -> None:
+        # Drain the bucket directly, then the next request must be limited.
+        self.server._buckets.clear()
+        self.server._buckets["127.0.0.1"] = (0.0, time.monotonic())
+        request = urllib.request.Request(self.base + "/health")
+        try:
+            urllib.request.urlopen(request, timeout=15)
+            self.fail("expected 429")
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 429)
+            payload = json.loads(exc.read())
+            self.assertEqual(payload["error"]["code"], "RATE_LIMITED")
+
+
+class ApiAuditTestCase(unittest.TestCase):
+    """Audit log + persisted rate-limit buckets."""
+
+    def setUp(self) -> None:
+        import tempfile
+
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.audit_path = root / "audit.jsonl"
+        self.bucket_path = root / "buckets.json"
+        self.facility = load_facility()
+        self.coordinator = FleetCoordinator(self.facility, build_fleet())
+        self.service = OrderService(
+            self.facility, self.coordinator, clock=lambda: 0.0
+        )
+        self.server = make_server(
+            self.service, host="127.0.0.1", port=0, log=None,
+            rate_limit=2.0, rate_limit_path=self.bucket_path,
+            audit_log_path=self.audit_path,
+        )
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, daemon=True
+        )
+        self.thread.start()
+        host, port = self.server.server_address[:2]
+        self.base = f"http://{host}:{port}{API_PREFIX}"
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+        self.tmp.cleanup()
+
+    def test_audit_log_records_requests(self) -> None:
+        urllib.request.urlopen(self.base + "/health", timeout=15).read()
+        lines = self.audit_path.read_text("utf-8").strip().splitlines()
+        self.assertTrue(lines)
+        entry = json.loads(lines[-1])
+        self.assertEqual(entry["method"], "GET")
+        self.assertTrue(entry["path"].endswith("/health"))
+        self.assertEqual(entry["status"], 200)
+        self.assertIn("ts", entry)
+
+    def test_rate_buckets_persisted(self) -> None:
+        self.server._buckets["1.2.3.4"] = (0.5, time.monotonic())
+        self.server._flush_buckets(time.monotonic() + 2.0)
+        self.assertTrue(self.bucket_path.exists())
+        data = json.loads(self.bucket_path.read_text("utf-8"))
+        self.assertIn("1.2.3.4", data)
 
 
 if __name__ == "__main__":

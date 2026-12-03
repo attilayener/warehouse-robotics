@@ -38,26 +38,32 @@ Contract (all under ``/api/v1``):
 ============================  =================================================
 
 Status: implemented software skeleton (unit-tested offline over real HTTP on
-loopback). It is **not** a production service and makes no interoperability
-claim: there is no authentication, no TLS, no persistence, no rate limiting,
-no clock synchronisation and no WMS adapter. The contract has not been
-validated with an actual WMS, and no Open-RMF or VDA 5050 transport is
-involved.
+loopback). Optional bearer-token authentication and TLS are available via
+``make_server``/``serve_fleet_api``, but it is **not** a production service and
+makes no interoperability claim: there is no persistence here (the service
+accepts an optional state file), no rate limiting, no clock synchronisation
+and no WMS adapter. The contract has not been validated with an actual WMS,
+and no Open-RMF or VDA 5050 transport is involved.
 """
 from __future__ import annotations
 
+import hmac
 import json
+import os
 import re
+import ssl
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
 from .coordinator import FleetCoordinator, Order, OrderState
 from .dispatch import OrderRequest, RobotState
 from .facility_model import FacilityMap
+from .state_io import save_state
 
 API_PREFIX = "/api/v1"
 API_VERSION = "v1"
@@ -87,8 +93,11 @@ class OrderService:
     """Order intake and execution service over one coordinator.
 
     Every public method is thread-safe: the HTTP server is threaded and the
-    coordinator is not. State lives in the process (the coordinator's
-    dictionaries); nothing is persisted.
+    coordinator is not. State lives in the coordinator's dictionaries;
+    when ``state_path`` is given, every mutating call also writes the full
+    coordinator state to that file atomically (see ``state_io``), so a
+    restart preserves orders, idempotency keys, reservations and charge
+    tasks. Without it the service is in-memory only.
     """
 
     def __init__(
@@ -97,14 +106,25 @@ class OrderService:
         coordinator: FleetCoordinator,
         clock: Callable[[], float] | None = None,
         order_prefix: str = "ord",
+        state_path: str | None = None,
     ) -> None:
         self.facility = facility
         self.coordinator = coordinator
         self._clock = clock or time.monotonic
         self._order_prefix = order_prefix
+        self._state_path = state_path
         self._lock = threading.RLock()
         self._order_seq = 0
-        self._keys: dict[str, str] = {}
+        # Rebuild the key index from the coordinator so a service restored
+        # from a state file still recognises idempotent replays.
+        self._keys: dict[str, str] = {
+            order.idempotency_key: order.order_id
+            for order in coordinator.orders
+        }
+
+    def _persist(self) -> None:
+        if self._state_path is not None:
+            save_state(self.coordinator, self._state_path)
 
     # ---- helpers ------------------------------------------------------
     def now(self) -> float:
@@ -180,6 +200,12 @@ class OrderService:
             "available": robot.available,
             "battery": round(robot.battery, 4),
             "offline": robot.robot_id in self.coordinator.offline,
+            "charging": robot.robot_id in self.coordinator.charge_tasks,
+            "charge_docked": (
+                self.coordinator.charge_tasks[robot.robot_id].docked
+                if robot.robot_id in self.coordinator.charge_tasks
+                else False
+            ),
             "capabilities": [
                 {
                     "name": capability.name,
@@ -311,6 +337,7 @@ class OrderService:
                 raise ApiError(409, "ORDER_CONFLICT", str(exc)) from exc
             if created:
                 self._keys[key] = order.order_id
+            self._persist()
             return order.snapshot(), created
 
     def dispatch(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -318,6 +345,7 @@ class OrderService:
         with self._lock:
             t = self._time(body)
             started = self.coordinator.assign_pending(t)
+            self._persist()
             return {
                 "started": [order.snapshot() for order in started],
                 "pending": len(self.coordinator.pending_orders()),
@@ -346,6 +374,7 @@ class OrderService:
                 )
             except ValueError as exc:
                 raise ApiError(409, "INVALID_ORDER_STATE", str(exc)) from exc
+            self._persist()
             return order.snapshot()
 
     def resolve_verification(
@@ -375,6 +404,7 @@ class OrderService:
                 )
             except ValueError as exc:
                 raise ApiError(409, "INVALID_ORDER_STATE", str(exc)) from exc
+            self._persist()
             return resolved.snapshot()
 
     # ---- robot execution callbacks -------------------------------------
@@ -394,6 +424,7 @@ class OrderService:
                 self.coordinator.advance_to(robot_id, node_id, self._time(body))
             except (KeyError, ValueError) as exc:
                 raise ApiError(409, "INVALID_PROGRESS", str(exc)) from exc
+            self._persist()
             return self._robot_view(robot)
 
     def robot_completed(self, robot_id: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -406,6 +437,7 @@ class OrderService:
                     f"robot {robot_id!r} has no order in progress",
                 )
             order = self.coordinator.complete_route(robot_id, self._time(body))
+            self._persist()
             if order is None:
                 # The released base completed while the robot is offline; the
                 # order stays open until the robot reconnects (FR-F3).
@@ -430,6 +462,7 @@ class OrderService:
             else:
                 self.coordinator.go_offline(robot_id, t)
                 order = self.coordinator.active_order(robot_id)
+            self._persist()
             return {
                 "robot": self._robot_view(robot),
                 "order": None if order is None else order.snapshot(),
@@ -487,6 +520,57 @@ class FleetApiHandler(BaseHTTPRequestHandler):
     def service(self) -> OrderService:
         return self.server.service  # type: ignore[attr-defined]
 
+    @property
+    def auth_token(self) -> str | None:
+        return getattr(self.server, "auth_token", None)  # type: ignore[attr-defined]
+
+    def _rate_limited(self) -> bool:
+        limit = getattr(self.server, "rate_limit", None)
+        if limit is None:
+            return False
+        now = time.monotonic()
+        key = self.client_address[0]
+        with self.server._buckets_lock:  # type: ignore[attr-defined]
+            tokens, last = self.server._buckets.get(key, (float(limit), now))  # type: ignore[attr-defined]
+            tokens = min(float(limit), tokens + (now - last) * float(limit))
+            if tokens < 1.0:
+                self.server._buckets[key] = (tokens, now)  # type: ignore[attr-defined]
+                self.server._flush_buckets(now)  # type: ignore[attr-defined]
+                return True
+            self.server._buckets[key] = (tokens - 1.0, now)  # type: ignore[attr-defined]
+            self.server._flush_buckets(now)  # type: ignore[attr-defined]
+            return False
+
+    def _audit(self, status: int) -> None:
+        """Append one JSON line per request to the audit log, if configured."""
+        path = getattr(self.server, "audit_log_path", None)
+        if path is None:
+            return
+        entry = {
+            "ts": round(time.time(), 3),
+            "client": self.client_address[0],
+            "method": self.command,
+            "path": self.path,
+            "status": status,
+        }
+        try:
+            with self.server._audit_lock:  # type: ignore[attr-defined]
+                with open(path, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(entry) + "\n")
+        except OSError:
+            pass
+
+    def _authenticated(self) -> bool:
+        token = self.auth_token
+        if token is None:
+            return True
+        path = urlparse(self.path).path
+        if path.rstrip("/") == f"{API_PREFIX}/health":
+            return True  # liveness stays open for load balancers/probes
+        header = self.headers.get("Authorization", "")
+        expected = f"Bearer {token}"
+        return hmac.compare_digest(header, expected)
+
     # ---- plumbing -----------------------------------------------------
     def log_message(self, format: str, *args: Any) -> None:
         log = getattr(self.server, "log", None)
@@ -543,6 +627,30 @@ class FleetApiHandler(BaseHTTPRequestHandler):
         return document
 
     def _route(self, method: str) -> None:
+        if self._rate_limited():
+            self._send(
+                429,
+                {
+                    "error": {
+                        "code": "RATE_LIMITED",
+                        "detail": "too many requests; retry later",
+                    }
+                },
+                headers={"Retry-After": "1"},
+            )
+            return
+        if not self._authenticated():
+            self._send(
+                401,
+                {
+                    "error": {
+                        "code": "UNAUTHORIZED",
+                        "detail": "missing or invalid bearer token",
+                    }
+                },
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+            return
         path = urlparse(self.path).path
         if len(path) > 1 and path.endswith("/"):
             path = path.rstrip("/")
@@ -579,6 +687,7 @@ class FleetApiHandler(BaseHTTPRequestHandler):
                 status, payload = result
             else:
                 status, payload = 200, result
+            self._audit(int(status))
             self._send(int(status), payload)
             return
 
@@ -714,10 +823,51 @@ class FleetApiServer(ThreadingHTTPServer):
         server_address: tuple[str, int],
         service: OrderService,
         log: Callable[[str], None] | None = None,
+        auth_token: str | None = None,
+        rate_limit: float | None = None,
     ) -> None:
         self.service = service
         self.log = log
+        self.auth_token = auth_token
+        # Token bucket per client address: ``rate_limit`` requests/second.
+        # None disables limiting (development default).
+        self.rate_limit = rate_limit
+        self._buckets: dict[str, tuple[float, float]] = {}
+        self._buckets_lock = threading.Lock()
+        self._bucket_path = None
+        self._bucket_flush_at = 0.0
+        self.audit_log_path = None
+        self._audit_lock = threading.Lock()
         super().__init__(server_address, FleetApiHandler)
+
+    def load_rate_buckets(self, path: str | Path) -> None:
+        """Restore persisted rate-limit buckets (best effort)."""
+        try:
+            data = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if isinstance(data, dict):
+            for key, pair in data.items():
+                if isinstance(pair, list) and len(pair) == 2:
+                    self._buckets[key] = (float(pair[0]), float(pair[1]))
+
+    def _flush_buckets(self, now: float) -> None:
+        """Persist rate-limit buckets at most once per second."""
+        path = self._bucket_path
+        if path is None or now - self._bucket_flush_at < 1.0:
+            return
+        self._bucket_flush_at = now
+        try:
+            tmp = path.with_suffix(path.suffix + ".tmp")
+            tmp.write_text(
+                json.dumps(
+                    {key: [t, last] for key, (t, last) in self._buckets.items()}
+                ),
+                encoding="utf-8",
+            )
+            os.replace(tmp, path)
+        except OSError:
+            pass
 
 
 def make_server(
@@ -725,9 +875,37 @@ def make_server(
     host: str = "127.0.0.1",
     port: int = 8080,
     log: Callable[[str], None] | None = None,
+    auth_token: str | None = None,
+    certfile: str | None = None,
+    keyfile: str | None = None,
+    rate_limit: float | None = None,
+    rate_limit_path: str | Path | None = None,
+    audit_log_path: str | Path | None = None,
 ) -> FleetApiServer:
-    """Bind a server without serving; call ``serve_forever()`` (or a thread)."""
-    return FleetApiServer((host, port), service, log)
+    """Bind a server without serving; call ``serve_forever()`` (or a thread).
+
+    ``auth_token`` enables bearer-token auth on every route except
+    ``/api/v1/health``. ``certfile``/``keyfile`` wrap the listening socket
+    in TLS (both must be given together). ``rate_limit`` (requests/second
+    per client) enables a token-bucket limiter returning HTTP 429.
+    """
+    server = FleetApiServer(
+        (host, port), service, log, auth_token=auth_token, rate_limit=rate_limit
+    )
+    if rate_limit_path is not None:
+        server._bucket_path = Path(rate_limit_path)
+        server.load_rate_buckets(rate_limit_path)
+    if audit_log_path is not None:
+        server.audit_log_path = Path(audit_log_path)
+        server.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
+    if certfile is not None or keyfile is not None:
+        if not certfile or not keyfile:
+            server.server_close()
+            raise ValueError("certfile and keyfile must be given together")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certfile, keyfile)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    return server
 
 
 def stderr_log(message: str) -> None:

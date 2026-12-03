@@ -15,7 +15,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 
 
 def find_file(relative_path: str) -> str:
@@ -41,6 +41,8 @@ def generate_launch_description() -> LaunchDescription:
     y_pose = LaunchConfiguration("y_pose")
     z_pose = LaunchConfiguration("z_pose")
     yaw = LaunchConfiguration("yaw")
+    fleet = LaunchConfiguration("fleet")
+    robot2_urdf_path = LaunchConfiguration("robot2_urdf_path")
 
     default_world = find_file("worlds/warehouse.sdf")
 
@@ -52,6 +54,14 @@ def generate_launch_description() -> LaunchDescription:
     declare_y = DeclareLaunchArgument("y_pose", default_value="4.0", description="Spawn Y coordinate")
     declare_z = DeclareLaunchArgument("z_pose", default_value="0.10", description="Spawn Z coordinate")
     declare_yaw = DeclareLaunchArgument("yaw", default_value="-1.570796", description="Spawn Yaw coordinate")
+    declare_fleet = DeclareLaunchArgument(
+        "fleet", default_value="False",
+        description="Two-robot fleet mode: spawn amr02 and run a second Nav2 stack"
+    )
+    declare_robot2_urdf = DeclareLaunchArgument(
+        "robot2_urdf_path", default_value="",
+        description="Path to the namespaced amr02 URDF (fleet mode)"
+    )
 
     bringup_launch_path = os.path.join(
         get_package_share_directory("valtoryn_bringup"), "launch", "sim_bringup.launch.py"
@@ -73,12 +83,27 @@ def generate_launch_description() -> LaunchDescription:
             "y_pose": y_pose,
             "z_pose": z_pose,
             "yaw": yaw,
+            "second_robot": fleet,
+            "robot2_urdf_path": robot2_urdf_path,
         }.items(),
     )
 
     nav2 = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(nav2_launch_path),
         condition=UnlessCondition(slam),
+    )
+
+    # Second Nav2 stack for the amr02 robot (fleet mode only)
+    nav2_robot2 = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(nav2_launch_path),
+        launch_arguments={
+            "namespace": "amr02",
+            "use_namespace": "True",
+            "params_file": find_file("config/nav2_params_amr02.yaml"),
+        }.items(),
+        condition=IfCondition(
+            PythonExpression(["'", fleet, "' == 'True' and '", slam, "' != 'True'"])
+        ),
     )
 
     slam_nav = IncludeLaunchDescription(
@@ -95,8 +120,11 @@ def generate_launch_description() -> LaunchDescription:
         declare_y,
         declare_z,
         declare_yaw,
+        declare_fleet,
+        declare_robot2_urdf,
         sim_bringup,
         nav2,
+        nav2_robot2,
         slam_nav,
     ])
 

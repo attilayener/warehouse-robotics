@@ -1,0 +1,19 @@
+# Submit a warehouse order to the fleet coordinator (FR-F7 intake).
+# Transport-level contract for the ROS facility bridge; semantics (default-deny
+# dispatch, idempotency, queueing) live in the coordinator, not here.
+# Status: proposed interface — not implemented.
+
+string order_id
+string idempotency_key
+string task_type
+string[] required_capabilities
+string pickup_node
+string dropoff_node
+bool require_verified
+int32 priority
+string auth_token  # optional shared-secret check; ignored when the bridge runs without --auth-token
+---
+bool accepted          # false only for malformed requests; queued/denied
+                       # outcomes are reported via state/detail
+string state           # OrderState value: PENDING/IN_PROGRESS/.../REJECTED
+string detail          # human-readable reason (rejection or queue note)

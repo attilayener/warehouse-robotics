@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 import urllib.request
@@ -51,6 +52,7 @@ from valtoryn_facility.api import (  # noqa: E402
 )
 from valtoryn_facility.coordinator import FleetCoordinator  # noqa: E402
 from valtoryn_facility.facility_model import load_facility  # noqa: E402
+from valtoryn_facility.state_io import load_state  # noqa: E402
 
 from run_fleet_sim import build_fleet  # noqa: E402
 
@@ -60,7 +62,45 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1", help="bind address (default loopback)")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--facility", type=Path, default=None, help="facility document to serve")
+    parser.add_argument(
+        "--state-file",
+        type=Path,
+        default=None,
+        help="persist coordinator state to this JSON file and reload it on start",
+    )
     parser.add_argument("--quiet", action="store_true", help="do not log each request")
+    parser.add_argument(
+        "--token",
+        default=None,
+        help="DEPRECATED: bearer token on the command line leaks via the "
+        "process list — use VALTORYN_API_TOKEN or --token-file instead",
+    )
+    parser.add_argument(
+        "--token-file",
+        type=Path,
+        default=None,
+        help="file containing the bearer token (first line, whitespace-trimmed)",
+    )
+    parser.add_argument("--cert", type=Path, default=None, help="TLS certificate file")
+    parser.add_argument("--key", type=Path, default=None, help="TLS private key file")
+    parser.add_argument(
+        "--rate-limit",
+        type=float,
+        default=None,
+        help="max requests/second per client (token bucket); omit to disable",
+    )
+    parser.add_argument(
+        "--rate-limit-file",
+        type=Path,
+        default=None,
+        help="persist rate-limit buckets to this JSON file (requires --rate-limit)",
+    )
+    parser.add_argument(
+        "--audit-log",
+        type=Path,
+        default=None,
+        help="append a JSON line per request to this file",
+    )
     parser.add_argument(
         "--self-check",
         action="store_true",
@@ -68,14 +108,46 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    token = args.token
+    if args.token:
+        print(
+            "WARNING: --token exposes the secret in the process list; "
+            "prefer VALTORYN_API_TOKEN or --token-file",
+            file=sys.stderr,
+        )
+    if token is None:
+        token = os.environ.get("VALTORYN_API_TOKEN") or None
+    if args.token_file is not None:
+        token = args.token_file.read_text(encoding="utf-8").splitlines()[0].strip()
+    if args.token and args.token_file:
+        print("ERROR: use either --token or --token-file, not both", file=sys.stderr)
+        return 1
+    if (args.cert is None) != (args.key is None):
+        print("ERROR: --cert and --key must be given together", file=sys.stderr)
+        return 1
+
     facility = load_facility(args.facility)
-    robots = build_fleet()
-    coordinator = FleetCoordinator(facility, robots)
-    service = OrderService(facility, coordinator)
+    if args.state_file is not None and args.state_file.exists():
+        coordinator = load_state(facility, args.state_file)
+        print(f"restored coordinator state from {args.state_file}")
+    else:
+        coordinator = FleetCoordinator(facility, build_fleet())
+    service = OrderService(
+        facility, coordinator, state_path=str(args.state_file) if args.state_file else None
+    )
 
     try:
         server = make_server(
-            service, host=args.host, port=args.port, log=None if args.quiet else stderr_log
+            service,
+            host=args.host,
+            port=args.port,
+            log=None if args.quiet else stderr_log,
+            auth_token=token,
+            certfile=str(args.cert) if args.cert else None,
+            keyfile=str(args.key) if args.key else None,
+            rate_limit=args.rate_limit,
+            rate_limit_path=args.rate_limit_file,
+            audit_log_path=args.audit_log,
         )
     except OSError as exc:
         print(f"ERROR: cannot bind {args.host}:{args.port}: {exc}", file=sys.stderr)
@@ -86,8 +158,13 @@ def main(argv: list[str] | None = None) -> int:
 
     host, port = server.server_address[:2]
     print(f"facility : {facility.name} (map version {facility.facility_map_version})")
-    print(f"robots   : {', '.join(sorted(robots))}")
-    print(f"listening: http://{host}:{port}{API_PREFIX}")
+    print(f"robots   : {', '.join(sorted(coordinator.robots))}")
+    scheme = "https" if args.cert else "http"
+    print(f"listening: {scheme}://{host}:{port}{API_PREFIX}")
+    if token:
+        print("auth     : bearer token required (except /health)")
+    if args.cert:
+        print(f"tls      : {args.cert} / {args.key}")
     print("endpoints: /health /facility /orders /orders/{id} /orders/{id}/outcome")
     print("           /orders/{id}/verification /dispatch /robots /robots/{id}")
     print("           /robots/{id}/position /robots/{id}/completed")

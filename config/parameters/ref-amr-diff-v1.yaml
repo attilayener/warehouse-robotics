@@ -1,0 +1,96 @@
+# Parameter registry — ref-amr-diff-v1 (Phase 5 commissioning seed)
+#
+# Every entry carries a provenance tag per CLAUDE.md evidence discipline:
+#   FACT       manufacturer/primary-source value (needs source_ref)
+#   CALC       calculated value (formula in notes)
+#   EST        engineering estimate/assumption
+#   REC        Valtoryn recommendation/proposal
+#   MEASURED   collected on physical hardware (E2+ evidence)
+#   UNRESOLVED not established
+#
+# Phase 5 status: geometry and limits are EST pending supplier selection and
+# bench measurement; odom/imu entries are placeholders awaiting the
+# commissioning runs (tools/umbmark.py, tools/allan_variance.py).
+
+parameters:
+  # --- locomotion geometry (config/robots/ref-amr-diff-v1.yaml) ---
+  - name: chassis.wheel_radius
+    value: 0.075
+    unit: m
+    source: EST
+    source_ref: "config/robots/ref-amr-diff-v1.yaml [EST] pending supplier selection"
+    notes: "75 mm wheel assumed; verify against selected wheel at procurement"
+
+  - name: chassis.wheel_separation
+    value: 0.60
+    unit: m
+    source: EST
+    source_ref: "config/robots/ref-amr-diff-v1.yaml [EST]"
+    notes: "track width between wheel centre planes"
+
+  - name: chassis.wheel_width
+    value: 0.05
+    unit: m
+    source: EST
+    notes: "pneumatic/tread width assumption"
+
+  - name: chassis.max_linear_velocity
+    value: 1.2
+    unit: m/s
+    source: REC
+    notes: "conservative warehouse AMR speed; revisit after drive selection"
+
+  - name: chassis.max_angular_velocity
+    value: 1.5
+    unit: rad/s
+    source: REC
+
+  # --- odometry systematic-error parameters (UMBmark outputs) ---
+  - name: odom.kx
+    value: 1.0
+    unit: unitless
+    source: EST
+    notes: "UMBmark forward-distance scale; placeholder until commissioning run"
+    calibration_id: "pending-umbmark-001"
+
+  - name: odom.ky
+    value: 1.0
+    unit: unitless
+    source: EST
+    notes: "UMBmark lateral scale; degenerate (=1.0) for pure diff drive"
+    calibration_id: "pending-umbmark-001"
+
+  - name: odom.a
+    value: 1.0
+    unit: unitless
+    source: EST
+    notes: "UMBmark angular scale; placeholder until commissioning run"
+    calibration_id: "pending-umbmark-001"
+
+  # --- IMU noise parameters (Allan variance outputs) ---
+  - name: imu.gx.bias_instability
+    value: null
+    unit: rad/s
+    source: UNRESOLVED
+    notes: "awaiting Allan variance run on selected IMU (BMI088-class shortlist)"
+    calibration_id: "pending-allan-001"
+
+  - name: imu.gx.random_walk
+    value: null
+    unit: rad/s/sqrt(Hz)
+    source: UNRESOLVED
+    notes: "white-noise coefficient from Allan curve at shortest tau"
+    calibration_id: "pending-allan-001"
+
+  # --- drive layer ---
+  - name: drive.control_period
+    value: 0.01
+    unit: s
+    source: REC
+    notes: "100 Hz ros2_control update rate; matches HARDWARE_ABSTRACTION section 1"
+
+  - name: drive.max_wheel_velocity
+    value: 16.0
+    unit: rad/s
+    source: CALC
+    notes: "(max_linear + d*max_angular)/wheel_radius = (1.2 + 0.3*1.5)/0.075 = 22 rad/s theoretical; 16 rad/s derated [CALC]"

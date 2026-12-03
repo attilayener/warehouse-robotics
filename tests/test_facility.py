@@ -343,6 +343,42 @@ class ExporterTests(unittest.TestCase):
             self.assertIn(lane["start_vertex"], names)
             self.assertIn(lane["end_vertex"], names)
 
+    def test_rmf_graph_required_fields(self):
+        # Structural contract an RMF importer relies on: every vertex has
+        # name/x/y/yaw/type; every lane references existing vertex names and
+        # carries bidirectional + numeric max_velocity.
+        graph = to_rmf_nav_graph(self.facility)
+        self.assertEqual(graph["facility_map_version"], self.facility.facility_map_version)
+        for level in graph["levels"].values():
+            names = set()
+            for v in level["vertices"]:
+                for field in ("name", "x", "y", "yaw", "type"):
+                    self.assertIn(field, v)
+                self.assertIsInstance(v["x"], (int, float))
+                self.assertIsInstance(v["y"], (int, float))
+                names.add(v["name"])
+            for lane in level["lanes"]:
+                self.assertIn(lane["start"], names)
+                self.assertIn(lane["end"], names)
+                self.assertIsInstance(lane["bidirectional"], bool)
+                self.assertGreater(lane["max_velocity"], 0.0)
+
+    def test_lif_export_required_fields(self):
+        lif = to_lif(self.facility)
+        self.assertEqual(lif["frame"], self.facility.frame)
+        indices = set()
+        for v in lif["vertices"]:
+            for field in ("index", "name", "x", "y", "yaw", "node_type"):
+                self.assertIn(field, v)
+            self.assertIsInstance(v["index"], int)
+            indices.add(v["index"])
+        self.assertEqual(indices, set(range(len(self.facility.nodes))))
+        for lane in lif["lanes"]:
+            self.assertIsInstance(lane["index"], int)
+            self.assertIn(lane["start_vertex"], indices)
+            self.assertIn(lane["end_vertex"], indices)
+            self.assertGreater(lane["max_velocity"], 0.0)
+
     def test_vda5050_order_released_base_and_horizon(self):
         route = self.facility.shortest_path("pick_1", "drop_1")
         assert route is not None
@@ -462,6 +498,53 @@ class DispatchTests(unittest.TestCase):
         result = select_robot(order, {"amr_01": robot("amr_01", "pick_1")}, self.facility)
         self.assertEqual(result.reason, "INVALID_ORDER")
 
+    def test_reserved_nodes_force_detour_or_retryable_rejection(self):
+        # The north aisle and west_n are reserved; the robot at west_s must
+        # route pick-up -> drop-off around them via the south/central aisles.
+        order = move_order("o1", "pick_1", "drop_1")
+        blocked = {
+            "west_n", "aisle_w_n", "aisle_n_mid", "aisle_e_n", "east_n",
+            "charge_west",
+        }
+        result = select_robot(
+            order,
+            {"amr_01": robot("amr_01", "west_s")},
+            self.facility,
+            blocked_nodes=blocked,
+        )
+        # pick_1 is only reachable through west_n/charge_west, both reserved:
+        # a free route exists, so the denial is transient, not permanent.
+        self.assertEqual(result.reason, "NO_ELIGIBLE_ROBOT")
+        self.assertTrue(result.retryable)
+
+    def test_detour_around_reserved_nodes_is_used(self):
+        order = move_order("o1", "aisle_w_s", "drop_1")
+        blocked = {"west_c", "west_n", "aisle_w_n", "aisle_n_mid", "aisle_e_n"}
+        result = select_robot(
+            order,
+            {"amr_01": robot("amr_01", "west_s")},
+            self.facility,
+            blocked_nodes=blocked,
+        )
+        self.assertEqual(result.robot_id, "amr_01")
+        self.assertFalse(
+            set(result.node_ids) & blocked,
+            f"route went through reserved nodes: {result.node_ids}",
+        )
+
+    def test_unavailable_robot_produces_permanent_rejection(self):
+        # Saturation is a documented baseline behaviour (bench_dispatch): an
+        # order denied because every robot is busy is REJECTED, not queued.
+        # Only lane-reservation denials are retryable.
+        order = move_order("o1", "pick_1", "drop_1")
+        result = select_robot(
+            order,
+            {"amr_01": robot("amr_01", "pick_1", available=False)},
+            self.facility,
+        )
+        self.assertEqual(result.reason, "NO_ELIGIBLE_ROBOT")
+        self.assertFalse(result.retryable)
+
 
 class CoordinatorTests(unittest.TestCase):
     def setUp(self):
@@ -570,6 +653,25 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(order.state, OrderState.COMPLETED)
         self.assertEqual(coordinator.node_owner, {})
         self.assertEqual(coordinator.edge_owner, {})
+
+    def test_failed_outcome_releases_all_route_state(self):
+        coordinator = FleetCoordinator(
+            self.facility, {"amr_01": robot("amr_01", "pick_1")}
+        )
+        order = coordinator.submit(move_order("o1", "pick_1", "drop_1"))
+        coordinator.assign_pending()
+        self.assertIn("amr_01", coordinator.routes)
+
+        coordinator.report_outcome("o1", False, t=1.0)
+
+        self.assertEqual(order.state, OrderState.FAILED)
+        self.assertTrue(coordinator.robots["amr_01"].available)
+        self.assertEqual(coordinator.node_owner, {})
+        self.assertEqual(coordinator.edge_owner, {})
+        self.assertNotIn("amr_01", coordinator.routes)
+        self.assertNotIn("amr_01", coordinator.route_edges)
+        self.assertNotIn("amr_01", coordinator.route_index)
+        self.assertNotIn("amr_01", coordinator._active)
 
     def test_ambiguous_outcome_needs_verification(self):
         coordinator = FleetCoordinator(
@@ -706,6 +808,106 @@ class FleetSimulationTests(unittest.TestCase):
         simulator = FleetSimulator(coordinator)
         simulator.run(max_seconds=600)
         self.assertEqual(simulator.violations, [])
+
+
+class ChargingTests(unittest.TestCase):
+    """Battery recovery: idle low-battery robots dock at charging stations."""
+
+    def setUp(self):
+        self.facility = load_facility(FACILITY_PATH)
+
+    def test_low_battery_order_stays_pending_not_rejected(self):
+        # With charging stations in the facility a low-battery robot can
+        # recover, so dispatch must queue the order rather than reject it.
+        coordinator = FleetCoordinator(
+            self.facility,
+            {"amr_01": robot("amr_01", "pick_1", battery=0.20)},
+        )
+        order = coordinator.submit(move_order("o1", "pick_1", "drop_1"))
+        coordinator.assign_pending()
+        self.assertEqual(order.state, OrderState.PENDING)
+        self.assertIn("LOW_BATTERY", order.queue_detail)
+
+    def test_low_battery_without_chargers_is_rejected(self):
+        # A facility with no charging infrastructure cannot recover a
+        # low-battery robot, so the denial stays permanent.
+        doc = facility_document()
+        doc["assets"] = [
+            a for a in doc.get("assets", [])
+            if a.get("asset_type") != "charging_station"
+        ]
+        facility = FacilityMap.from_dict(doc)
+        coordinator = FleetCoordinator(
+            facility,
+            {"amr_01": robot("amr_01", "pick_1", battery=0.20)},
+        )
+        order = coordinator.submit(move_order("o1", "pick_1", "drop_1"))
+        coordinator.assign_pending()
+        self.assertEqual(order.state, OrderState.REJECTED)
+        self.assertIn("LOW_BATTERY", order.rejection_detail)
+
+    def test_idle_low_battery_robot_is_sent_to_charge(self):
+        coordinator = FleetCoordinator(
+            self.facility,
+            {"amr_01": robot("amr_01", "pick_1", battery=0.20)},
+        )
+        self.assertTrue(coordinator.maybe_send_to_charge("amr_01", t=1.0))
+        robot_state = coordinator.robots["amr_01"]
+        self.assertFalse(robot_state.available)
+        task = coordinator.charge_tasks["amr_01"]
+        self.assertEqual(task.charge_node, "charge_west")
+        self.assertTrue(coordinator.node_owner)  # route is reserved like any task
+
+    def test_charger_contention_second_robot_waits(self):
+        # Two low-battery robots, one reachable charger: the second must not
+        # be dispatched to the same charger node.
+        coordinator = FleetCoordinator(
+            self.facility,
+            {
+                "amr_01": robot("amr_01", "pick_1", battery=0.20),
+                "amr_02": robot("amr_02", "pick_2", battery=0.20),
+            },
+        )
+        self.assertTrue(coordinator.maybe_send_to_charge("amr_01", t=1.0))
+        node = coordinator.charge_tasks["amr_01"].charge_node
+        # amr_02's nearest charger may differ; assert it never claims amr_01's.
+        coordinator.maybe_send_to_charge("amr_02", t=1.0)
+        if "amr_02" in coordinator.charge_tasks:
+            self.assertNotEqual(
+                coordinator.charge_tasks["amr_02"].charge_node, node
+            )
+
+    def test_full_charge_cycle_then_order_dispatches(self):
+        coordinator = FleetCoordinator(
+            self.facility,
+            {"amr_01": robot("amr_01", "pick_1", battery=0.20)},
+        )
+        coordinator.submit(move_order("o1", "pick_1", "drop_1"))
+        report = FleetSimulator(coordinator).run(max_seconds=900)
+
+        self.assertTrue(report["converged"])
+        self.assertEqual(report["violations"], [])
+        self.assertEqual(report["orders"][0]["state"], OrderState.COMPLETED.value)
+        robot_state = coordinator.robots["amr_01"]
+        self.assertTrue(robot_state.available)
+        self.assertEqual(coordinator.charge_tasks, {})
+        self.assertEqual(coordinator.node_owner, {})
+        self.assertEqual(coordinator.edge_owner, {})
+        # The robot visibly charged: it docked, battery recovered past the
+        # resume threshold, and the order only ran afterwards.
+        events = " ".join(coordinator.events)
+        self.assertIn("docked at charger", events)
+        self.assertIn("back in service", events)
+        self.assertGreater(robot_state.battery, 0.20)
+
+    def test_empty_battery_robot_is_not_sent_driving(self):
+        coordinator = FleetCoordinator(
+            self.facility,
+            {"amr_01": robot("amr_01", "pick_1", battery=0.0)},
+        )
+        self.assertFalse(coordinator.maybe_send_to_charge("amr_01"))
+        self.assertEqual(coordinator.charge_tasks, {})
+        self.assertTrue(coordinator.robots["amr_01"].available)
 
 
 class FacilityCheckToolTests(unittest.TestCase):

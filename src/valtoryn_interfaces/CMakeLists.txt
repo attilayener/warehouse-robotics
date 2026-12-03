@@ -17,6 +17,8 @@ find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Capability.msg"
+  "msg/ChassisCalibration.msg"
+  "msg/ChassisInfo.msg"
   "msg/FacilityAsset.msg"
   "msg/FacilityEdge.msg"
   "msg/FacilityMap.msg"
@@ -25,6 +27,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/SafetyStatus.msg"
   "srv/GetCapabilities.srv"
   "srv/GetModuleManifest.srv"
+  "srv/SubmitOrder.srv"
+  "srv/GetOrderStatus.srv"
   DEPENDENCIES builtin_interfaces geometry_msgs std_msgs
 )
 

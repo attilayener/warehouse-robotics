@@ -1,0 +1,538 @@
+#!/usr/bin/env python3
+"""ROS 2 bridge between the Valtoryn fleet coordinator and Nav2 (Phase 4).
+
+This node is the first real consumer/producer pair for the facility layer:
+
+* loads ``facilities/warehouse_ref.yaml`` through ``facility_model`` and
+  publishes it as ``valtoryn_interfaces/FacilityMap`` on ``/facility_map``
+  (transient-local, latched for late subscribers);
+* hosts a ``FleetCoordinator`` with the registered robot fleet and exposes
+  ``/fleet/submit_order`` (SubmitOrder) and ``/fleet/order_status``
+  (GetOrderStatus) services — the ROS transport for the order contract that
+  ``OrderService`` already defines for HTTP;
+* executes assigned routes by sending ``navigate_to_pose`` goals to each
+  robot's namespaced Nav2 stack and reporting node arrivals back to the
+  coordinator (``advance_to`` / ``complete_route`` / ``report_outcome``).
+
+Honesty boundary: this is a *simulation* bridge. Battery drain is approximated
+by route distance, outcomes are auto-confirmed on goal success (no real pick
+verification exists yet), and comms-loss handling is not exercised. It makes
+no claim about the HTTP order API, VDA 5050, or any physical robot.
+
+Usage (inside the ROS environment, repo root as cwd):
+
+  python3 tools/fleet_ros_bridge.py \
+      --facility facilities/warehouse_ref.yaml \
+      --robot amr_01:pick_1:/ \
+      --robot amr_02:pick_2:/amr02
+"""
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import math
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src" / "valtoryn_facility"))
+
+import rclpy  # noqa: E402
+from geometry_msgs.msg import Point32, PoseStamped  # noqa: E402
+from nav2_msgs.action import NavigateToPose  # noqa: E402
+from nav_msgs.msg import Odometry  # noqa: E402
+from rclpy.action import ActionClient  # noqa: E402
+from rclpy.executors import ExternalShutdownException  # noqa: E402
+from rclpy.node import Node  # noqa: E402
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy  # noqa: E402
+from std_msgs.msg import String  # noqa: E402
+
+from valtoryn_facility.coordinator import FleetCoordinator, OrderState  # noqa: E402
+from valtoryn_facility.dispatch import Capability, OrderRequest, RobotState  # noqa: E402
+from valtoryn_facility.exporters import vehicle_state  # noqa: E402
+from valtoryn_facility.facility_model import load_facility  # noqa: E402
+
+import valtoryn_interfaces.msg as iface_msgs  # noqa: E402
+import valtoryn_interfaces.srv as iface_srvs  # noqa: E402
+
+MOVE_CAPABILITIES = ("navigation.autonomous", "traffic.route_following")
+GOAL_TIMEOUT = 120.0  # seconds; corridor legs are ~10-30 s in sim
+
+
+def _capabilities() -> dict[str, Capability]:
+    return {
+        name: Capability(
+            name,
+            "navigation" if name.startswith("navigation") else "traffic",
+            verified=True,
+            verification_ref="ci:generated/scenario_report.json (Phase 3 simulation)",
+        )
+        for name in MOVE_CAPABILITIES
+    }
+
+
+def facility_to_msg(facility, stamp) -> "iface_msgs.FacilityMap":
+    msg = iface_msgs.FacilityMap()
+    msg.header.stamp = stamp
+    msg.header.frame_id = facility.frame
+    msg.facility_map_version = str(facility.facility_map_version)
+    for n in facility.nodes.values():
+        node = iface_msgs.FacilityNode()
+        node.id = n.id
+        node.node_type = n.node_type
+        node.pose.x = n.pose.x
+        node.pose.y = n.pose.y
+        node.pose.theta = n.pose.theta
+        node.parent_map_frame = facility.frame
+        msg.nodes.append(node)
+    for e in facility.edges.values():
+        edge = iface_msgs.FacilityEdge()
+        edge.id = e.id
+        edge.start_node = e.start_node
+        edge.end_node = e.end_node
+        edge.max_velocity = e.max_velocity if e.max_velocity is not None else 0.0
+        edge.bidirectional = e.bidirectional
+        edge.edge_type = e.edge_type
+        msg.edges.append(edge)
+    for z in facility.zones.values():
+        zone = iface_msgs.FacilityZone()
+        zone.id = z.id
+        zone.zone_type = z.zone_type
+        zone.speed_limit = z.speed_limit if z.speed_limit is not None else 0.0
+        zone.active = z.active
+        for px, py in z.polygon:
+            zone.polygon.append(Point32(x=px, y=py))
+        msg.zones.append(zone)
+    for a in facility.assets.values():
+        asset = iface_msgs.FacilityAsset()
+        asset.id = a.id
+        asset.asset_type = a.asset_type
+        asset.asset_version = a.asset_version
+        asset.pose.x = a.pose.x
+        asset.pose.y = a.pose.y
+        asset.pose.theta = a.pose.theta
+        asset.parent_node = a.parent_node
+        asset.available = a.available
+        msg.assets.append(asset)
+    return msg
+
+
+class FleetBridge(Node):
+    def __init__(
+        self,
+        facility_path: str,
+        robots: list[tuple[str, str, str]],
+        state_out: str | None = None,
+    ) -> None:
+        super().__init__("fleet_bridge")
+        self._state_out = Path(state_out) if state_out else None
+        self.facility = load_facility(facility_path)
+        caps = _capabilities()
+        self.coordinator = FleetCoordinator(
+            self.facility,
+            {
+                rid: RobotState(
+                    robot_id=rid,
+                    capabilities=dict(caps),
+                    at_node=at_node,
+                    battery=0.95,
+                )
+                for rid, at_node, _ns in robots
+            },
+        )
+        # robot_id -> execution state for the goal currently in flight
+        self._robots = {
+            rid: {
+                "ns": ns,
+                "busy": False,
+                "target": None,
+                "fails": 0,
+                "retry_after": 0.0,
+            }
+            for rid, _at, ns in robots
+        }
+        # NOTE: must not be named ``_clients`` — that attribute is rclpy's
+        # internal list of service Client objects on Node.
+        self._goal_clients = {
+            rid: ActionClient(
+                self, NavigateToPose, f"{ns.rstrip('/')}/navigate_to_pose"
+            )
+            for rid, _at, ns in robots
+        }
+        self._t0 = time.monotonic()
+        self._last_tick = self._t0
+
+        latched = QoSProfile(
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        self._map_pub = self.create_publisher(
+            iface_msgs.FacilityMap, "/facility_map", latched
+        )
+        self.create_timer(1.0, self._publish_map)
+        self._publish_map()
+
+        # Telemetry: odom -> battery drain; vehicleState JSON -> /fleet/<id>/state
+        self._odom_prev: dict[str, tuple[float, float] | None] = {
+            rid: None for rid, _at, _ns in robots
+        }
+        self._odom_pose: dict[str, tuple[float, float, float]] = {}
+        self._state_pubs = {}
+        for rid, _at, ns in robots:
+            odom_topic = f"{ns.rstrip('/')}/diff_drive_controller/odom"
+            # BEST_EFFORT subscriber is compatible with both reliable and
+            # best-effort odom publishers.
+            self.create_subscription(
+                Odometry,
+                odom_topic,
+                lambda msg, r=rid: self._odom_cb(r, msg),
+                QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT),
+            )
+            # Latched like the facility map: a late-joining subscriber (e.g.
+            # a VDA master or ros2 topic echo) gets the latest state at once.
+            self._state_pubs[rid] = self.create_publisher(
+                String, f"/fleet/{rid}/state", latched
+            )
+        self.create_timer(1.0, self._publish_states)
+
+        self.create_service(
+            iface_srvs.SubmitOrder, "/fleet/submit_order", self._submit_order
+        )
+        self.create_service(
+            iface_srvs.GetOrderStatus,
+            "/fleet/order_status",
+            self._order_status,
+        )
+        self.create_timer(0.5, self._tick)
+        self.get_logger().info(
+            f"fleet_bridge up: {len(robots)} robots, "
+            f"{len(self.facility.nodes)} nodes, "
+            f"map v{self.facility.facility_map_version}"
+        )
+
+    # ---- facility map -------------------------------------------------
+    def _publish_map(self) -> None:
+        stamp = self.get_clock().now().to_msg()
+        self._map_pub.publish(facility_to_msg(self.facility, stamp))
+
+    # ---- order services ----------------------------------------------
+    def _now(self) -> float:
+        return time.monotonic() - self._t0
+
+    def _check_auth(self, request) -> bool:
+        token = getattr(self, "_auth_token", None)
+        if token is None:
+            return True
+        return hmac.compare_digest(
+            getattr(request, "auth_token", "") or "", token
+        )
+
+    def _submit_order(self, request, response):
+        if not self._check_auth(request):
+            response.accepted = False
+            response.state = "UNAUTHORIZED"
+            response.detail = "invalid or missing auth_token"
+            return response
+        try:
+            order_request = OrderRequest(
+                order_id=request.order_id,
+                idempotency_key=request.idempotency_key,
+                task_type=request.task_type,
+                required_capabilities=tuple(request.required_capabilities),
+                pickup_node=request.pickup_node,
+                dropoff_node=request.dropoff_node,
+                require_verified=request.require_verified,
+                priority=request.priority,
+            )
+            order = self.coordinator.submit(order_request, t=self._now())
+            self.coordinator.assign_pending(t=self._now())
+            response.accepted = True
+            response.state = order.state.value
+            response.detail = order.rejection_detail or order.queue_detail
+        except Exception as exc:  # invalid request shape etc.
+            response.accepted = False
+            response.state = ""
+            response.detail = str(exc)
+        return response
+
+    def _order_status(self, request, response):
+        if not self._check_auth(request):
+            response.found = False
+            response.state = "UNAUTHORIZED"
+            response.detail = "invalid or missing auth_token"
+            return response
+        if not self.coordinator.has_order(request.order_id):
+            response.found = False
+            return response
+        order = self.coordinator.order(request.order_id)
+        response.found = True
+        response.state = order.state.value
+        response.robot_id = order.robot_id or ""
+        response.detail = order.rejection_detail or order.queue_detail
+        response.route_nodes = list(order.route_nodes)
+        return response
+
+    # ---- telemetry ----------------------------------------------------
+    def _odom_cb(self, robot_id: str, msg: Odometry) -> None:
+        p = msg.pose.pose.position
+        prev = self._odom_prev.get(robot_id)
+        if prev is not None:
+            dist = math.hypot(p.x - prev[0], p.y - prev[1])
+            if 0.0 < dist < 1.0:  # guard against teleports/spawn jumps
+                self.coordinator.consume_distance(robot_id, dist)
+        self._odom_prev[robot_id] = (p.x, p.y)
+        q = msg.pose.pose.orientation
+        yaw = math.atan2(
+            2.0 * (q.w * q.z + q.x * q.y),
+            1.0 - 2.0 * (q.y * q.y + q.z * q.z),
+        )
+        self._odom_pose[robot_id] = (p.x, p.y, yaw)
+
+    def _publish_states(self) -> None:
+        """Emit a VDA 5050 v3 vehicleState JSON per robot (master-facing)."""
+        try:
+            self._publish_states_inner()
+        except Exception as exc:
+            self.get_logger().error(f"vehicleState publish failed: {exc}")
+
+    def _publish_states_inner(self) -> None:
+        docs = {}
+        for robot_id, state in self._robots.items():
+            order = self.coordinator.active_order(robot_id)
+            charge = self.coordinator.charge_tasks.get(robot_id)
+            robot = self.coordinator.robots[robot_id]
+            if order is not None:
+                route_nodes = order.route_nodes
+                route_edges = order.route_edges
+                idx = self.coordinator.route_index.get(robot_id, 0)
+                order_id = order.order_id
+                released = idx + 2  # base = nodes already released to the robot
+            elif charge is not None:
+                route_nodes = charge.node_ids
+                route_edges = self.coordinator.route_edges.get(robot_id, ())
+                idx = self.coordinator.route_index.get(robot_id, 0)
+                order_id = ""
+                released = idx + 2
+            else:
+                route_nodes = ()
+                route_edges = ()
+                idx = 0
+                order_id = ""
+                released = 0
+            last_node = route_nodes[idx] if route_nodes else ""
+            last_seq = idx if route_nodes else 0
+            doc = vehicle_state(
+                self.facility,
+                robot_id=robot_id,
+                order_id=order_id,
+                order_update_id=0,
+                node_states=[
+                    (nid, seq, seq < released) for seq, nid in enumerate(route_nodes)
+                ],
+                edge_states=[
+                    (eid, seq, seq + 1 < released)
+                    for seq, eid in enumerate(route_edges)
+                ],
+                last_node_id=last_node,
+                last_node_sequence_id=last_seq,
+                position=self._odom_pose.get(robot_id),
+                battery=robot.battery,
+                driving=state["busy"],
+                charging=charge is not None and charge.docked,
+                header_id=0,
+                timestamp=datetime.now(timezone.utc).strftime(
+                    "%Y-%m-%dT%H:%M:%S.%f"
+                )[:-3] + "Z",
+                serial_number=robot_id,
+            )
+            pub = self._state_pubs[robot_id]
+            pub.publish(String(data=json.dumps(doc)))
+            docs[robot_id] = doc
+        if self._state_out is not None and docs:
+            # Mirror the latest vehicleState docs to disk so CI/tests can
+            # verify telemetry without depending on DDS discovery timing.
+            try:
+                self._state_out.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self._state_out.with_suffix(".tmp")
+                tmp.write_text(json.dumps(docs), encoding="utf-8")
+                tmp.replace(self._state_out)
+            except OSError as exc:
+                self.get_logger().warn(f"state dump failed: {exc}")
+
+    # ---- execution ----------------------------------------------------
+    def _tick(self) -> None:
+        now = time.monotonic()
+        dt = now - self._last_tick
+        self._last_tick = now
+        t = self._now()
+        self.coordinator.tick(dt, t=t)
+        self.coordinator.assign_pending(t=t)
+        for robot_id in self._robots:
+            if self.coordinator.active_order(robot_id) is None:
+                self.coordinator.maybe_send_to_charge(robot_id, t=t)
+        for robot_id, state in self._robots.items():
+            robot = self.coordinator.robots[robot_id]
+            if robot_id in self.coordinator.offline:
+                continue
+            order = self.coordinator.active_order(robot_id)
+            if order is not None:
+                self._drive_route(robot_id, state)
+            elif robot_id in self.coordinator.charge_tasks:
+                self._drive_route(robot_id, state)
+
+    def _drive_route(self, robot_id: str, state: dict) -> None:
+        route = self.coordinator.routes.get(robot_id)
+        if route is None:
+            return
+        index = self.coordinator.route_index[robot_id]
+        if index >= len(route) - 1:
+            # Last node reached: finish order or leave the docked charger be.
+            order = self.coordinator.active_order(robot_id)
+            if order is not None:
+                self.coordinator.complete_route(robot_id, t=self._now())
+                self.get_logger().info(
+                    f"{order.order_id} route complete on {robot_id}"
+                )
+            state["busy"] = False
+            state["target"] = None
+            return
+        target_node = route[index + 1]
+        if state["busy"]:
+            return  # a goal is already in flight
+        if time.monotonic() < state["retry_after"]:
+            return  # backoff after an aborted goal
+        node = self.facility.nodes[target_node]
+        goal = NavigateToPose.Goal()
+        goal.pose.header.frame_id = self.facility.frame
+        goal.pose.header.stamp = self.get_clock().now().to_msg()
+        goal.pose.pose.position.x = node.pose.x
+        goal.pose.pose.position.y = node.pose.y
+        goal.pose.pose.orientation.z = math.sin(node.pose.theta / 2.0)
+        goal.pose.pose.orientation.w = math.cos(node.pose.theta / 2.0)
+        client = self._goal_clients[robot_id]
+        if not client.wait_for_server(timeout_sec=2.0):
+            self.get_logger().warn(f"{robot_id}: action server not ready")
+            return
+        state["target"] = target_node
+        state["busy"] = True
+        client.send_goal_async(goal).add_done_callback(
+            lambda fut, rid=robot_id: self._goal_done(rid, fut)
+        )
+        self.get_logger().info(f"{robot_id}: goal -> {target_node}")
+
+    def _goal_done(self, robot_id: str, future) -> None:
+        try:
+            handle = future.result()
+            result_future = handle.get_result_async()
+            result_future.add_done_callback(
+                lambda rf, rid=robot_id: self._goal_result(rid, rf)
+            )
+        except Exception as exc:
+            self.get_logger().error(f"{robot_id}: goal send failed: {exc}")
+
+    def _goal_result(self, robot_id: str, future) -> None:
+        try:
+            status = future.result().status
+        except Exception as exc:
+            self.get_logger().error(f"{robot_id}: goal result error: {exc}")
+            return
+        target = self._robots[robot_id]["target"]
+        robot_state = self._robots[robot_id]
+        robot_state["target"] = None
+        robot_state["busy"] = False
+        # action_msgs GoalStatus: 4 == STATUS_SUCCEEDED
+        if status != 4:
+            robot_state["fails"] += 1
+            # Exponential-ish backoff; instant re-sends just abort again.
+            robot_state["retry_after"] = time.monotonic() + 2.0 * robot_state["fails"]
+            self.get_logger().warn(
+                f"{robot_id}: goal to {target} ended status={status} "
+                f"(failure {robot_state['fails']}/5)"
+            )
+            # Nav2 aborts are often transient (controller recovery). Retry
+            # the same leg a few times before failing the whole order.
+            if robot_state["fails"] >= 5:
+                robot_state["fails"] = 0
+                robot_state["retry_after"] = 0.0
+                order = self.coordinator.active_order(robot_id)
+                if order is not None:
+                    try:
+                        self.coordinator.report_outcome(
+                            order.order_id, False, t=self._now()
+                        )
+                    except Exception as exc:
+                        self.get_logger().error(f"outcome report failed: {exc}")
+            return
+        robot_state["fails"] = 0
+        robot_state["retry_after"] = 0.0
+        try:
+            self.coordinator.advance_to(robot_id, target, t=self._now())
+        except Exception as exc:
+            self.get_logger().error(f"{robot_id}: advance_to failed: {exc}")
+            return
+        # Approximate battery drain from edge length is omitted here; the
+        # coordinator exposes consume_distance for callers that have it.
+        self.get_logger().info(f"{robot_id}: reached {target}")
+
+
+def parse_robot(spec: str) -> tuple[str, str, str]:
+    parts = spec.split(":")
+    if len(parts) != 3:
+        raise argparse.ArgumentTypeError(
+            "robot spec must be id:at_node:action_namespace, e.g. amr_02:pick_2:/amr02"
+        )
+    return parts[0], parts[1], parts[2]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--facility",
+        default=str(ROOT / "facilities" / "warehouse_ref.yaml"),
+    )
+    parser.add_argument(
+        "--robot",
+        action="append",
+        type=parse_robot,
+        required=True,
+        help="robot spec id:at_node:action_namespace (repeatable)",
+    )
+    parser.add_argument(
+        "--state-out",
+        default=None,
+        help="optional path to mirror latest vehicleState JSON docs to",
+    )
+    parser.add_argument(
+        "--auth-token",
+        default=None,
+        help="require this shared secret in order service requests",
+    )
+    args = parser.parse_args()
+
+    rclpy.init()
+    node = FleetBridge(args.facility, args.robot, state_out=args.state_out)
+    node._auth_token = args.auth_token
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    except Exception as exc:
+        # Shutdown races (e.g. wait-set init on a torn-down context) are
+        # benign here; the process is exiting anyway.
+        print(f"fleet_bridge exiting: {exc}", file=sys.stderr)
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            try:
+                rclpy.shutdown()
+            except Exception:
+                pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

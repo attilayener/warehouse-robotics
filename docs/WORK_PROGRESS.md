@@ -1,7 +1,133 @@
 # Work progress — Phase 1 decision gates & Phase 2 implementation
 
 > Persistent checkpoint for multi-session work. Update after each completed milestone.
-> Last updated: 2026-11-29.
+> Last updated: 2026-12-02.
+
+## Phase 4 closure work — charging model + state persistence (2026-12-02)
+
+Two documented Phase 4 gaps closed with small commits, all pushed to `main`:
+
+- **Charging model** (`07b7249`): `FleetCoordinator` gained `charge_tasks`,
+  `maybe_send_to_charge`, `tick(dt)`, and hysteresis thresholds
+  (`charge_threshold` 0.30 / `charge_resume` 0.80 / `charge_rate` 0.01). Charging
+  robots reserve lanes like order work, dock on arrival, and count as
+  *recovering* in dispatch so low-battery orders queue instead of rejecting.
+  `select_robot` gained `low_battery_retryable` + `recovering` params;
+  facilities without chargers keep permanent `LOW_BATTERY` rejection; a 0%
+  robot is stranded, not sent driving. `FleetSimulator.step` ticks charging,
+  dispatches idle low robots, and counts charge tasks toward convergence.
+  Fixed a real `_sync_movers` bug: finished movers respawned on fully consumed
+  routes (docked chargers, orders awaiting verification) and walked backwards.
+  5 new `ChargingTests`; benchmark `fleet` workload went from 13/40 completed
+  (battery starvation) to **40/40, 0 rejections, 0 violations**.
+- **State persistence** (`47a978f`): new `state_io.py` — versioned atomic JSON
+  snapshot of orders (incl. in-flight routes/reservations/indices), reservation
+  maps, offline set, charge tasks, robot capabilities/battery and tuning.
+  `OrderService(state_path=...)` persists on every mutation;
+  `serve_fleet_api.py --state-file` restores on start; replay keys rebuilt from
+  coordinator so idempotent replay survives restart. 11 new tests in
+  `tests/test_state_io.py`.
+- **Docs** (`FACILITY_AND_FLEET_LAYER.md`, `DEVELOPMENT_ROADMAP.md`): charging
+  semantics, persistence contract and honest limits recorded; benchmark table
+  re-measured post-charging (Python 3.13.5 host); Phase 4 status updated.
+
+**Validation:** `check_docs.py` 0/0 · `check_config.py`/`check_facility.py` OK ·
+`unittest discover` **179 tests OK** (25 ROS-skipped) · `run_fleet_sim.py`
+converged, 0 violations · `benchmark_fleet.py` exit 0 · API self-check 200.
+
+**Remaining Phase 4 gaps:** multi-robot Gazebo bring-up, ROS 2 node wiring,
+RMF/LIF export verification vs upstream tools, VDA 5050 transport/conformance
+(G-E), API auth/TLS/rate-limit/WMS contract, charger contention fidelity,
+throughput beyond one host.
+
+**Multi-robot bring-up — implementation design (next session):**
+
+Foundation landed in `9a99287`: `gen_urdf.py --namespace amr02` prefixes all
+link/joint names (`amr02_base_link`, `amr02_laser_link`, …), the sensor gz
+topic (`amr02/scan`), `gz_frame_id`, ros2_control joint names, and adds
+`<ros><namespace>amr02</namespace>` to the gz_ros2_control plugin so its
+controller_manager joins the namespace. `/tf`/`/tf_static` stay global —
+uniqueness comes from prefixed frame names. Unit-tested (46 tests pass).
+
+Remaining work, in order:
+
+1. Generate `generated/ref-amr02_gazebo.urdf` via
+   `gen_urdf.py --backend gazebo --namespace amr02` (needs a per-robot
+   controllers params file if frame ids differ — see step 4).
+2. `sim_bringup.launch.py`: add `second_robot` args (name
+   `valtoryn_ref_amr_02`, spawn pose e.g. `(-7.0, -4.0)`), second
+   `robot_state_publisher` (remap `joint_states`→`/amr02/joint_states`),
+   bridge additions `/amr02/scan` (gz topic `amr02/scan` — verify exact gz
+   topic naming in CI log), second spawner pair with
+   `--controller-manager /amr02/controller_manager`.
+3. `nav2.launch.py`: accept `namespace` + `params_file` args and pass
+   `namespace` through to `nav2_bringup/bringup_launch.py`.
+4. `config/nav2_params_amr02.yaml`: copy of nav2_params.yaml with
+   `base_link`→`amr02_base_link`, `odom` frame→`amr02_odom` (AMCL
+   `odom_frame_id`, costmap `global_frame`/`robot_base_frame`),
+   `/scan`→`/amr02/scan`, odom topics namespaced. Also a controllers param
+   variant for amr02 (`base_frame_id`/`odom_frame_id` → `amr02_*`); the
+   gz_ros2_control `<parameters>` file is per-robot — issue
+   ros-controls/gz_ros2_control#145 documents a param-loading quirk to
+   verify in CI.
+5. New scenario test (e.g. `test_ros_multi_robot.py`): send concurrent
+   `/{ns}/navigate_to_pose` goals to both robots, assert both reach goals
+   and no TF frame collisions (`amr02_*` frames distinct from robot 1's).
+6. Verification: run on the Linux/ROS CI runner (add a job or trigger
+   manually); iterate on gz topic names, param namespaces and Nav2 frame
+   ids from `warehouse_sim.log`.
+
+**Architecture note discovered (2026-12-02):** `sim_bringup.launch.py` does NOT
+launch `ros2_control_node`; `gz_ros2_control`'s Gazebo system plugin loads
+`controller_manager` *inside* the gz-sim process (verified in CI artifact
+`warehouse_sim.log`: `[gazebo-1] [gz_ros_control]: Loading controller_manager`).
+This is why `controllers_file` is a dead launch arg and why `gen_launch.py`'s
+standalone `ros2_control_node` is only used by the mock spike path. Relevant
+for multi-robot bring-up: each spawned robot needs its own gz_ros2_control
+instance/namespace plus a full namespaced Nav2 stack (AMCL, costmaps, TF
+prefix) — the known-hard part of the remaining Phase 4 item.
+
+## QA audit of pulled fleet/facility layer (2026-12-02)
+
+Audited the 22 upstream commits (facility model, exporters, coordinator, dispatch,
+order API, fleet sim, benchmark, ROS bringup/Nav2/task-BT packages, scenario runner)
+after pulling `8221a27`.
+
+**Defects found and fixed (commit `7343133`):**
+- `dispatch.select_robot` routed over the lane graph ignoring live reservations, so
+  a queued order retried the same shortest path forever even when a detour existed.
+  Now accepts `blocked_nodes`/`blocked_edges` (fed from coordinator reservation maps),
+  routes around them, and returns a *retryable* `NO_ELIGIBLE_ROBOT` rejection when a
+  free route exists but all routes are reserved — the order stays `PENDING` instead
+  of being permanently `REJECTED` or starving. Saturation semantics (unavailable /
+  low-battery → reject) deliberately preserved per `test_fleet_benchmark` contract.
+- `coordinator.report_outcome` FAILED path leaked `routes`/`route_edges`/
+  `route_index`/`_offline_completions`, leaving stale route state that the position
+  callback API would still accept. Now cleaned symmetrically with the
+  NEEDS_VERIFICATION path.
+- Regression tests added in `tests/test_facility.py` (detour routing, retryable
+  rejection, permanent rejection on unavailable robot, FAILED-state cleanup).
+
+**Reviewed, no defect:** `facility_model.py` (validation, Dijkstra, zones),
+`exporters.py` (GeoJSON/RMF/LIF/VDA shapes honestly labelled non-conformant),
+`api.py` (thread-safe service, idempotency, error contract, 202 reconciliation),
+`sim.py` (reservation-violation detector consistent with release indexing),
+`lifecycle_supervisor.py` (real ChangeState/GetState transport, reverse-order
+shutdown, fault cascading), `run_scenarios.py` (strict no-false-positive parsing),
+`serve_fleet_api.py`, `task_executor_node.cpp` / `nav2_client_node.cpp` (fail-closed
+stubs, exit code 3 on mission failure, all Nav2 result codes handled).
+
+**Verified live:** `serve_fleet_api.py --self-check` → 200 ok;
+`run_fleet_sim.py` → 2 orders COMPLETED, 1 correctly denied `NO_ELIGIBLE_ROBOT`,
+0 violations; `unittest discover` → 163 tests OK (25 ROS-skipped); all four
+`check_*` tools clean.
+
+**Noted, not changed:** `maps/`+`worlds/` duplicated under `src/valtoryn_bringup/`
+(verified byte-identical install copies — drift risk only);
+`valtoryn_diff_drive` uses C++17 while TD-13 proposes C++20 for core (upstream
+choice, harmless); `export_state_interfaces` old-style API is correct for the
+pinned Jazzy baseline but will need migration for Lyrical (already documented in
+DECISION_GATES G-D).
 
 ## Completed work
 
@@ -397,3 +523,289 @@
 Add ROS 2 wiring for the facility layer: a `valtoryn_facility` node that publishes the validated
 `FacilityMap` (built from `facilities/warehouse_ref.yaml`) and a second AMR in the Gazebo twin with
 namespaced controller/Nav2 topics, then rerun `tools/run_scenarios.py` with both robots present.
+
+## 2026-12-02 — Multi-robot Gazebo Harmonic bring-up: PASSED in CI
+
+Second namespaced AMR (`amr02`) now brings up end-to-end in Gazebo Harmonic and CI run
+[46861598241](https://github.com/valtoryn/warehouse-robotics/actions/runs/46861598241) is fully green:
+all three jobs pass, the 10-test scenario suite passes, and the two-robot check reports
+`[PASS]` for robot1 `/scan`, robot2 `/amr02/scan`, the `amr02_odom -> amr02_base_link` TF chain, and a
+SUCCEEDED `navigate_to_pose` goal on **both** robots concurrently.
+
+### What was built
+
+- `tools/gen_urdf.py --namespace amr02` (commit `9a99287`): prefixes every link/frame/joint/topic and
+  the `gz_ros2_control` plugin `<ros><namespace>` so robot 2 joins the `amr02` ROS namespace.
+- `src/valtoryn_bringup/config/controllers_amr02.yaml`, `nav2_params_amr02.yaml`: per-robot params.
+- `sim_bringup.launch.py`: optional `second_robot` spawn + namespaced `robot_state_publisher`,
+  `/amr02/scan` bridge, controller spawners against `/amr02/controller_manager`, `/amr02/robot_description`
+  publisher, namespaced TF remaps, and a `topic_tools relay /tf -> /amr02/tf` node.
+- `nav2.launch.py` / `warehouse_sim.launch.py`: namespace plumbing for the second Nav2 stack.
+- `tools/run_multi_robot_check.py` + CI step "Run two-robot fleet bring-up check".
+
+### Debugging findings (all fixed, each verified via CI)
+
+1. Launch `IncludeLaunchDescription` conditions cannot take lists (`09eca28`).
+2. Check script bugs: f-string braces, `subprocess` `shell=True`, install-space URDF lookup
+   (`397fb05`), `/amr02/robot_description` publisher (`57b4cf0`), namespaced rsp TF (`0963ba5`).
+3. **`controllers_amr02.yaml` node keys**: `/**/` wildcards and bare basenames never reached
+   `/amr02/controller_manager` — the `type` declarations for `diff_drive_controller` were invisible and
+   the spawner failed (`697a378`, `51966f2`). Working form: explicit `/amr02/...` node keys (kept
+   alongside wildcard spellings as a hedge) with `type` nested under `controller_manager`, matching the
+   `controllers.yaml` convention.
+4. **`tf_frame_prefix_enable`**: `diff_drive_controller` prepends the node namespace to frame ids by
+   default, producing `amr02/amr02_odom`; disabled so frames are `amr02_odom`/`amr02_base_link` (`88d5741`).
+5. **TF topic hardcoding**: `diff_drive_controller` publishes odom TF to absolute `/tf`
+   (`DEFAULT_TRANSFORM_TOPIC`), bypassing the namespace — solved with `topic_tools relay` (`9e6a0ce`).
+6. Check-script false negative: `tf2_echo` never prints frame names; success is now detected via
+   `Translation` output (`38a7d24`).
+
+### Remaining work
+
+- Phase 4 leftovers: ROS 2 `FacilityMap` publisher + order consumer, RMF/LIF export verification,
+  VDA 5050 v3 gateway (gate G-E still open), API auth/TLS, multi-host throughput characterisation.
+- `controllers_amr02.yaml` still carries redundant node-key spellings; can be trimmed to the single
+  form proven to work once confirmed which one matched.
+
+## Exact next action
+
+Wire the facility layer into ROS: a node that publishes `FacilityMap` and consumes coordinator
+orders, then extend `run_multi_robot_check.py` (or a new check) to dispatch a fleet order to both
+robots through the coordinator.
+
+## 2026-12-02 (later) — Facility layer wired into ROS: fleet orders COMPLETED in Gazebo
+
+CI run [46878665710](https://github.com/valtoryn/warehouse-robotics/actions/runs/46878665710) is fully
+green. The two-robot check now goes end-to-end through the facility layer:
+
+* `valtoryn_interfaces`: new `SubmitOrder.srv` / `GetOrderStatus.srv` (proposed contracts; order
+  semantics stay in the coordinator).
+* `tools/fleet_ros_bridge.py`: ROS node hosting `FleetCoordinator`, publishing `FacilityMap` on
+  `/facility_map` (transient-local), serving `/fleet/submit_order` + `/fleet/order_status`, and
+  executing routes as `navigate_to_pose` goals on each robot's Nav2 stack
+  (`advance_to`/`complete_route`/`report_outcome` reporting).
+* `run_multi_robot_check.py` submits `pick_1->drop_1` and `pick_2->drop_2`; both orders reached
+  `COMPLETED` while both robots navigated concurrently in Gazebo Harmonic.
+
+Debugging: the bridge initially crashed the executor because `self._clients` shadowed
+`rclpy.Node._clients` (robot-id strings leaked into `node.clients`); also fixed the action-topic
+join for the root namespace. Honest boundaries unchanged: battery drain is not metered per leg,
+pick outcomes are auto-confirmed on goal success, comms-loss is not exercised, and this is
+simulation evidence only.
+
+## Exact next action
+
+Remaining Phase 4 items: ROS-side robot telemetry into the coordinator (real battery/position
+callbacks instead of bridge-side accounting), VDA 5050 v3 gateway transport (gate G-E), RMF/LIF
+export verification, order API auth/TLS, and multi-host throughput characterisation.
+
+## 2026-12-03 — Real robot telemetry into the coordinator + VDA 5050 vehicleState: PASSED in CI
+
+CI run [47009163579](https://github.com/valtoryn/warehouse-robotics/actions/runs/47009163579) is
+fully green. `fleet_ros_bridge` now closes the telemetry loop:
+
+* Each robot's `diff_drive_controller` odometry is subscribed (BEST_EFFORT QoS) and accumulated
+  distance feeds `coordinator.consume_distance` — battery now drains with actual travel
+  (measured: stateOfCharge 91.13 / 91.71 after two orders, from a 95% start).
+* Every second the bridge emits a VDA 5050 **v3** `vehicleState` JSON per robot on
+  `/fleet/<id>/state` (latched) built by `exporters.vehicle_state` — orderId/horizon released
+  flags, nodeStates/edgeStates, position from odom, powerSupply.stateOfCharge, driving/charging.
+* The fleet check verifies telemetry deterministically via `--state-out
+  generated/vehicle_states.json` (ros2 topic echo on the CI runner was too flaky to parse) and
+  now **requires every order to reach COMPLETED** — previously FAILED/REJECTED counted as
+  resolved and could pass silently.
+
+Bugs found and fixed during bring-up (each verified via CI):
+
+* `amr02`'s Nav2 goal aborted repeatedly; root cause was `nav2_params_amr02.yaml` keeping
+  robot 1's AMCL `initial_pose` (-7, 4) while amr02 spawns at pick_2 (-7, -4). AMCL spent the
+  run converging from 8 m away and the last leg failed with "Start occupied" inside a rack.
+  Fixed the initial pose to the real spawn.
+* Nav2 aborts are transient: the bridge now retries a failed leg with backoff
+  (2 s x attempt, max 5) before reporting order failure; `run_fleet_orders` requires
+  COMPLETED for every order.
+* `ros2 topic echo` YAML-escapes `std_msgs/String` payloads; state verification moved to the
+  state-file mirror. Bridge shutdown hardened (ExternalShutdownException, double-shutdown).
+
+Honest boundaries: odom distance is bridge-side integration (no wheel-slip model), battery is a
+coordinator fraction (not a electrical model), vehicleState is schema-shaped but transport is
+ROS topics, not MQTT (gate G-E remainder), and this remains simulation evidence only.
+
+## Exact next action
+
+Remaining Phase 4 items: VDA 5050 MQTT transport (gate G-E remainder — `vda5050_interfaces`
+only implements spec 2.0.0; v3 order/state codecs are done and schema-validated), RMF/LIF
+export verification against upstream tools, order API auth/TLS, and multi-host throughput
+characterisation.
+
+## 2026-12-03 (later) — Phase 4 completion push: API hardening + VDA MQTT gateway
+
+Two more Phase 4 items landed on `main`:
+
+* **Order API hardening** (`68eac47`, `07cc080`): `make_server`/`serve_fleet_api` now support
+  bearer-token auth (all routes except `/health`, constant-time compare), TLS via
+  `--cert`/`--key`, and per-client token-bucket rate limiting via `--rate-limit` (HTTP 429 +
+  Retry-After). 6 new tests; 35/35 fleet API tests pass.
+* **VDA 5050 v3 MQTT gateway** (`9cce2ce`): `valtoryn_facility.vda_mqtt.VdaMqttGateway` —
+  pluggable paho-compatible client, VDA-convention topics
+  (`vda5050/v3/{order,state,instantActions}/{manufacturer}/{serialNumber}`), inbound order →
+  `OrderService` mapping (horizon endpoints → pickup/dropoff), outbound `vehicleState` +
+  `instantActions` publishing via the schema-checked codecs. 9 unit tests with a fake client.
+
+Docs updated (`FACILITY_AND_FLEET_LAYER.md`, `DECISION_GATES.md` G-E, `DEVELOPMENT_ROADMAP.md`
+Phase 4 status). Full suite: 201 tests green before the last two commits; docs/config checks
+clean.
+
+### Phase 4 honest remainder (external, not code)
+
+* RMF/LIF export verification against upstream Open-RMF/traffic-editor tooling.
+* VDA 5050 live-master interop (gate G-E remainder — no conformance certificate claimed).
+* Order API authorisation scopes, replication, real-WMS contract validation.
+* Charger contention / battery-swap fidelity; multi-host throughput.
+
+## Exact next action
+
+Phase 5 (hardware bring-up) is the next engineering milestone per the roadmap; its first gate is
+the ROS distro pin decision recorded in `DECISION_GATES.md` (G-A: evidence favours Jazzy for the
+first hardware target).
+
+## 2026-12-03 — Full-repo QA/security/quality audit
+
+Audit of the whole repository before Phase 5 (commit `c305853` plus issues #6–#11):
+
+**Automated checks (all clean):** `check_docs.py` 0 errors/0 warnings (31 files, 486 sources),
+`check_config.py` OK, `check_facility.py` OK, 202 unit tests pass, interface check OK.
+
+**Security review:** no secrets committed (`.gitignore` covers `.env`/`*.pem`/`*.key`), all YAML
+loads use `safe_load`, no `eval`/`exec`/`pickle`/`os.system` in library code, HTTP body size
+capped, bearer-token compare is constant-time, TLS uses `PROTOCOL_TLS_SERVER`. `shell=True`
+subprocess use is confined to CI/dev tooling with internally-built commands.
+
+**Fixed directly:** `__import__("os")` → normal import in `benchmark_fleet.py`; declared
+`paho-mqtt` as an optional `vda-mqtt` extra in `setup.py`; corrected a stale test count in the
+roadmap.
+
+**Raised as GitHub issues (not fixable in this pass):**
+- #6 ROS order intake / Nav2 actions have no authentication (open DDS graph)
+- #7 rate limiter + auth state are per-process; no audit trail for mutations
+- #8 `--token` CLI flag exposes the secret in the process list
+- #9 VDA live-master interop + RMF/LIF upstream verification (Phase 4 remainder)
+- #10 coordinator state file lacks integrity protection (checksum/schema-on-load)
+- #11 multi-host throughput + charger contention/battery-swap fidelity
+
+## Exact next action
+
+Phase 5 (hardware bring-up) per `docs/engineering/DEVELOPMENT_ROADMAP.md`; first gate is the
+ROS distro pin decision (G-A: evidence favours Jazzy for the first hardware target).
+
+## Audit-issue remediation (all six issues closed)
+
+Each audit finding was fixed on a dedicated branch and merged via its own PR:
+
+| Issue | PR | Fix |
+|---|---|---|
+| #8 `--token` CLI exposure | #12 | Deprecated flag; `VALTORYN_API_TOKEN` env var is the supported path |
+| #10 state integrity | #13 | SHA-256 checksum field on coordinator state JSON, verified on load |
+| #7 audit trail + persisted rate limits | #14 | Append-only audit log for mutations; token-bucket state persisted across restarts |
+| #6 ROS order-intake auth | #15 | Optional `auth_token` field on SubmitOrder/GetOrderStatus; bridge enforces shared secret when configured |
+| #9 export verification | #16 | Structural contract tests: RMF nav-graph vertex/edge/lane refs and LIF facility refs must resolve |
+| #11 charger contention | #17 | `maybe_send_to_charge` skips charger nodes already claimed by another robot's charge task |
+
+CI green on `main` @ `ae5e39f` (run 47023799666). Issues #6–#11 all closed.
+Remaining Phase 4 externals unchanged: VDA live-master interop, RMF/LIF verification
+against upstream tools, multi-host throughput characterization.
+
+## Phase 5 — hardware bring-up: software deliverables (in progress)
+
+Started 2026-12-04. All work targets ROS 2 Jazzy (G-A decided, ADR-013).
+
+**Decisions recorded:**
+- ADR-013: ROS 2 Jazzy Jalisco pin for Phase 5 (supersedes ADR-002 conditional)
+- ADR-014: CiA 402/CANopen via Valtoryn drive daemon as primary drive backend;
+  `ros2_canopen` evaluated and deferred (self-declared not production-ready,
+  though released for Jazzy)
+- HA-2: `ChassisInfo.msg` + `ChassisCalibration.msg` define the chassis contract
+
+**Implemented (all unit-tested offline):**
+- `src/valtoryn_drive` — CiA 402/CANopen codec (expedited SDO, NMT, heartbeat,
+  RPDO1/TPDO1/TPDO2), VirtualCanBus, VirtualCiA402Drive (state machine, SDO
+  OD, PDO feedback, first-order velocity plant, encoder quantisation/noise,
+  fault injection + EMCY), DriveDaemon serving joint I/O over JSON-lines TCP.
+  19 tests.
+- `tools/run_hil_check.py` — software HIL rig: real daemon TCP endpoint,
+  velocity profile, measured-odometry integration, URDF↔daemon interface
+  parity. Steady-state tracking ~2.5e-5. Evidence: SOFTWARE HIL (E1).
+- `tools/allan_variance.py` + `tools/umbmark.py` + parameter registry
+  (`schemas/parameter-registry.schema.json`, `config/parameters/` seed,
+  `tools/check_params.py`). 8 tests; UMBmark estimator recovers injected
+  Kx/A (Ky degenerate for pure diff drive, as theory predicts).
+- `src/valtoryn_safety` — read-only safety-domain gate (ALLOW/ALLOW_DEGRADED/
+  DENY, fail-safe on stale/missing state) + ROS monitor node. 10 tests.
+- `DiffDriveHardware` physical backend: TCP client of the drive daemon,
+  CiA 402 enable on activate, per-cycle command/state exchange, fail-closed
+  on transport/protocol/fault. `gen_urdf` emits `drive_daemon_url`.
+
+**Hardware-gated (cannot be done from this host — issues filed):**
+- Physical CAN bench validation of codec/daemon against a real CiA 402 drive
+- IMU driver integration + Allan variance on real sensor (BMI088-class)
+- Safety-domain physical channel (HA-6 owned by safety workstream)
+- MCU↔compute link decision (HA-5)
+- Hardware procurement itself
+
+**CI status:** green on `0338b03` (run 47033924019) — all three jobs pass,
+including the colcon build of `valtoryn_diff_drive` with the new
+drive-daemon client and `valtoryn_drive`/`valtoryn_safety` ament_python
+packages. 246 unit tests pass locally.
+
+**Issues filed for hardware-blocked work:**
+- #18 physical CAN bench validation of drive daemon + CiA 402 codec
+- #19 IMU driver integration + Allan variance on real sensor
+- #20 safety-domain physical channel (HA-6) + MCU link decision (HA-5)
+
+**Phase 5 software scope: complete.** Acceptance items achievable without
+physical hardware are done: sim↔real interface parity demonstrated
+(`run_hil_check.py` URDF↔daemon contract check), HIL loop stable (software
+HIL), safety state consumption defined and unit-tested, commissioning
+tooling implemented. Remaining acceptance items (HIL on real drives, E2
+component data, safety state on physical channel) are hardware-gated per
+the issues above.
+
+## Phase 6 — software scope checkpoint
+
+**Second variant (config-only):** `config/robots/ref-amr-diff-v2.yaml` —
+same chassis/compute modules as v1, different sensor set (front 25 m nav
+LiDAR + rear 12 m dock LiDAR, distinct poses/topics/frames/mount claims).
+Generated URDF carries two `gpu_lidar` sensors; `check_config` gate C2 mount
+uniqueness passes. Non-config edit count: **0** — no files outside
+`config/robots/` and `tests/` were touched to support the variant; the claim
+is enforced structurally by `tests/test_phase6.py`.
+
+**Gate C3 live:** `tools/check_identity.py` compares observed hardware
+identity (vendor/product/firmware) against manifest `hardware_identity`
+declarations. Firmware ranges parsed as npm-style semver via PEP 440
+SpecifierSet. Motion/safety modules (chassis, compute, `safety.relevant`)
+fail closed; informational mismatches degrade with a warning; undeclared or
+missing modules always fail. `--emit-mock` synthesises probe output labelled
+`evidence: simulated` for the mock/simulation profile.
+
+**VDA factsheet export:** `vehicle_factsheet()` in `exporters.py` +
+`tools/export_factsheet.py` — VDA 5050-aligned informational document
+(manufacturer/serial/topics/modules/capabilities). Explicitly documented as
+NOT a VDA standard document; no conformance claim.
+
+**E3 metrics tooling:** `tools/eval_run.py` consumes JSONL run logs
+(ground-truth vs estimated pose, commanded vs actual velocity, payload_kg,
+floor) and emits RMSE/max errors, payload sensitivity (least-squares slope),
+payload bins and per-floor groupings. `--evidence` is mandatory (E0–E4) and
+travels with the output — simulation data can never be relabelled physical.
+
+**Bugs caught by the new tests:** eval_run group metrics recursed infinitely
+(per-floor called _metrics on already-grouped samples) and payload bins fed
+floats where sample dicts were expected — both fixed by splitting
+`_core_metrics` from groupings.
+
+**Tests:** 261 unit tests pass (15 new in test_phase6.py).
+
+**Hardware/site-gated remainder (issues to file):** physical E3 validation
+runs with ground truth + payload/floor series, E4 site pilot, F-dimension
+thresholds from measured data, live-master VDA factsheet consumers.

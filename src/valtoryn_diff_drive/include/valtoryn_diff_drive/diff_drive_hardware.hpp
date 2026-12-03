@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "drive_daemon_client.hpp"
 #include "hardware_interface/handle.hpp"
 #include "hardware_interface/hardware_info.hpp"
 #include "hardware_interface/system_interface.hpp"
@@ -34,6 +35,8 @@ public:
 
   CallbackReturn on_deactivate(const rclcpp_lifecycle::State & previous_state) override;
 
+  CallbackReturn on_error(const rclcpp_lifecycle::State & previous_state) override;
+
   hardware_interface::return_type read(
     const rclcpp::Time & time, const rclcpp::Duration & period) override;
 
@@ -48,8 +51,16 @@ private:
 
   // Parameters
   bool mock_hardware_{true};
+  bool physical_daemon_mode_{false};
   std::string can_interface_{"can0"};
+  std::string drive_daemon_url_{"tcp://127.0.0.1:7700"};
+  int daemon_timeout_ms_{2000};
   std::vector<std::string> joint_names_;
+
+  // Physical backend state (drive daemon over TCP, ADR-014)
+  DriveDaemonClient daemon_client_;
+  std::vector<JointFeedback> last_feedback_;
+  bool daemon_activated_{false};
 };
 
 }  // namespace valtoryn_diff_drive

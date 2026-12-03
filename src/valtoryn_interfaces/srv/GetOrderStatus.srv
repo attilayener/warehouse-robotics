@@ -1,0 +1,11 @@
+# Query the state of one order held by the fleet coordinator.
+# Status: proposed interface — not implemented.
+
+string order_id
+string auth_token  # optional shared-secret check
+---
+bool found
+string state           # OrderState value, or "" when not found
+string robot_id        # assigned robot, or ""
+string detail          # rejection reason/detail or queue note
+string[] route_nodes   # planned node ids (empty until dispatched)
