@@ -120,8 +120,14 @@ def facility_to_msg(facility, stamp) -> "iface_msgs.FacilityMap":
 
 
 class FleetBridge(Node):
-    def __init__(self, facility_path: str, robots: list[tuple[str, str, str]]) -> None:
+    def __init__(
+        self,
+        facility_path: str,
+        robots: list[tuple[str, str, str]],
+        state_out: str | None = None,
+    ) -> None:
         super().__init__("fleet_bridge")
+        self._state_out = Path(state_out) if state_out else None
         self.facility = load_facility(facility_path)
         caps = _capabilities()
         self.coordinator = FleetCoordinator(
@@ -269,6 +275,7 @@ class FleetBridge(Node):
             self.get_logger().error(f"vehicleState publish failed: {exc}")
 
     def _publish_states_inner(self) -> None:
+        docs = {}
         for robot_id, state in self._robots.items():
             order = self.coordinator.active_order(robot_id)
             charge = self.coordinator.charge_tasks.get(robot_id)
@@ -319,6 +326,17 @@ class FleetBridge(Node):
             )
             pub = self._state_pubs[robot_id]
             pub.publish(String(data=json.dumps(doc)))
+            docs[robot_id] = doc
+        if self._state_out is not None and docs:
+            # Mirror the latest vehicleState docs to disk so CI/tests can
+            # verify telemetry without depending on DDS discovery timing.
+            try:
+                self._state_out.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self._state_out.with_suffix(".tmp")
+                tmp.write_text(json.dumps(docs), encoding="utf-8")
+                tmp.replace(self._state_out)
+            except OSError as exc:
+                self.get_logger().warn(f"state dump failed: {exc}")
 
     # ---- execution ----------------------------------------------------
     def _tick(self) -> None:
@@ -452,10 +470,15 @@ def main() -> int:
         required=True,
         help="robot spec id:at_node:action_namespace (repeatable)",
     )
+    parser.add_argument(
+        "--state-out",
+        default=None,
+        help="optional path to mirror latest vehicleState JSON docs to",
+    )
     args = parser.parse_args()
 
     rclpy.init()
-    node = FleetBridge(args.facility, args.robot)
+    node = FleetBridge(args.facility, args.robot, state_out=args.state_out)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

@@ -122,7 +122,8 @@ def run_fleet_orders(setup: Path) -> bool:
         f"source {setup} && cd {ROOT} && "
         "python3 tools/fleet_ros_bridge.py "
         "--robot amr_01:pick_1:/ "
-        "--robot amr_02:pick_2:/amr02"
+        "--robot amr_02:pick_2:/amr02 "
+        f"--state-out {ROOT}/generated/vehicle_states.json"
     )
     with open(bridge_log, "w", encoding="utf-8") as bf:
         bridge = subprocess.Popen(
@@ -191,25 +192,28 @@ def run_fleet_orders(setup: Path) -> bool:
             print(f"  [FAIL] fleet order {order_id}: timed out")
         orders_ok = not pending
 
-        # VDA 5050 vehicleState telemetry: each robot publishes JSON state on
-        # /fleet/<id>/state; battery must have drained below the 95% start via
-        # real odometry distance.
+        # VDA 5050 vehicleState telemetry: the bridge mirrors each robot's
+        # state doc to generated/vehicle_states.json every second; battery
+        # must have drained below the 95% start via real odometry distance.
         telemetry_ok = True
+        state_file = ROOT / "generated" / "vehicle_states.json"
+        try:
+            states = json.loads(state_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"  [FAIL] fleet telemetry: cannot read {state_file}: {exc}")
+            return orders_ok and False
         for rid in ("amr_01", "amr_02"):
-            out = bash(
-                f"timeout 30 ros2 topic echo --once /fleet/{rid}/state",
-                setup, timeout=45,
-            ).stdout.replace("\\", "")
-            soc = None
-            m = re.search(r'"stateOfCharge"\s*:\s*([0-9.]+)', out)
-            if m:
-                soc = float(m.group(1))
-            good = "powerSupply" in out and soc is not None and soc < 95.0
+            doc = states.get(rid, {})
+            soc = (doc.get("powerSupply") or {}).get("stateOfCharge")
+            good = (
+                doc.get("version") == "3.0.0"
+                and "nodeStates" in doc
+                and isinstance(soc, (int, float))
+                and soc < 95.0
+            )
             telemetry_ok = telemetry_ok and good
             print(f"  [{'PASS' if good else 'FAIL'}] fleet telemetry {rid}: "
                   f"stateOfCharge={soc}")
-            if not good:
-                print(f"    echo[{rid}]: {out.strip()[-300:] or '(empty)'}")
         return orders_ok and telemetry_ok
     finally:
         if bridge.poll() is None:
