@@ -144,7 +144,13 @@ class FleetBridge(Node):
         )
         # robot_id -> execution state for the goal currently in flight
         self._robots = {
-            rid: {"ns": ns, "busy": False, "target": None, "fails": 0}
+            rid: {
+                "ns": ns,
+                "busy": False,
+                "target": None,
+                "fails": 0,
+                "retry_after": 0.0,
+            }
             for rid, _at, ns in robots
         }
         # NOTE: must not be named ``_clients`` — that attribute is rclpy's
@@ -378,6 +384,8 @@ class FleetBridge(Node):
         target_node = route[index + 1]
         if state["busy"]:
             return  # a goal is already in flight
+        if time.monotonic() < state["retry_after"]:
+            return  # backoff after an aborted goal
         node = self.facility.nodes[target_node]
         goal = NavigateToPose.Goal()
         goal.pose.header.frame_id = self.facility.frame
@@ -420,14 +428,17 @@ class FleetBridge(Node):
         # action_msgs GoalStatus: 4 == STATUS_SUCCEEDED
         if status != 4:
             robot_state["fails"] += 1
+            # Exponential-ish backoff; instant re-sends just abort again.
+            robot_state["retry_after"] = time.monotonic() + 2.0 * robot_state["fails"]
             self.get_logger().warn(
                 f"{robot_id}: goal to {target} ended status={status} "
-                f"(failure {robot_state['fails']}/3)"
+                f"(failure {robot_state['fails']}/5)"
             )
             # Nav2 aborts are often transient (controller recovery). Retry
             # the same leg a few times before failing the whole order.
-            if robot_state["fails"] >= 3:
+            if robot_state["fails"] >= 5:
                 robot_state["fails"] = 0
+                robot_state["retry_after"] = 0.0
                 order = self.coordinator.active_order(robot_id)
                 if order is not None:
                     try:
@@ -438,6 +449,7 @@ class FleetBridge(Node):
                         self.get_logger().error(f"outcome report failed: {exc}")
             return
         robot_state["fails"] = 0
+        robot_state["retry_after"] = 0.0
         try:
             self.coordinator.advance_to(robot_id, target, t=self._now())
         except Exception as exc:
@@ -483,6 +495,10 @@ def main() -> int:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except Exception as exc:
+        # Shutdown races (e.g. wait-set init on a torn-down context) are
+        # benign here; the process is exiting anyway.
+        print(f"fleet_bridge exiting: {exc}", file=sys.stderr)
     finally:
         node.destroy_node()
         if rclpy.ok():

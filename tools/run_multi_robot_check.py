@@ -169,6 +169,7 @@ def run_fleet_orders(setup: Path) -> bool:
         # Poll both orders until COMPLETED/terminal or timeout.
         deadline = time.time() + 420
         pending = {o[0] for o in orders}
+        terminal: dict[str, str] = {}
         while pending and time.time() < deadline:
             for order_id in list(pending):
                 out = service_call(
@@ -184,13 +185,14 @@ def run_fleet_orders(setup: Path) -> bool:
                     state = m.group(1)
                 if state in ("COMPLETED", "FAILED", "REJECTED"):
                     pending.discard(order_id)
+                    terminal[order_id] = state
                     print(f"  [{'PASS' if state == 'COMPLETED' else 'FAIL'}] "
                           f"fleet order {order_id}: {state}")
             if pending:
                 time.sleep(5)
         for order_id in pending:
             print(f"  [FAIL] fleet order {order_id}: timed out")
-        orders_ok = not pending
+        orders_ok = all(terminal.get(oid) == "COMPLETED" for oid, *_ in orders)
 
         # VDA 5050 vehicleState telemetry: the bridge mirrors each robot's
         # state doc to generated/vehicle_states.json every second; battery
