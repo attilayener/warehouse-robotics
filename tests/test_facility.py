@@ -858,6 +858,25 @@ class ChargingTests(unittest.TestCase):
         self.assertEqual(task.charge_node, "charge_west")
         self.assertTrue(coordinator.node_owner)  # route is reserved like any task
 
+    def test_charger_contention_second_robot_waits(self):
+        # Two low-battery robots, one reachable charger: the second must not
+        # be dispatched to the same charger node.
+        coordinator = FleetCoordinator(
+            self.facility,
+            {
+                "amr_01": robot("amr_01", "pick_1", battery=0.20),
+                "amr_02": robot("amr_02", "pick_2", battery=0.20),
+            },
+        )
+        self.assertTrue(coordinator.maybe_send_to_charge("amr_01", t=1.0))
+        node = coordinator.charge_tasks["amr_01"].charge_node
+        # amr_02's nearest charger may differ; assert it never claims amr_01's.
+        coordinator.maybe_send_to_charge("amr_02", t=1.0)
+        if "amr_02" in coordinator.charge_tasks:
+            self.assertNotEqual(
+                coordinator.charge_tasks["amr_02"].charge_node, node
+            )
+
     def test_full_charge_cycle_then_order_dispatches(self):
         coordinator = FleetCoordinator(
             self.facility,

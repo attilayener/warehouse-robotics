@@ -358,11 +358,21 @@ class FleetCoordinator:
         if not (0.0 < robot.battery < self.charge_threshold):
             return False
 
+        # Charger contention: a charger node hosts at most one robot — skip
+        # nodes already claimed by another robot's charge task (docked or
+        # still en route).
+        claimed = {
+            task.charge_node
+            for rid, task in self.charge_tasks.items()
+            if rid != robot_id
+        }
         best: tuple[str, Any] | None = None
         for asset in self.facility.assets_of_type("charging_station"):
             if not asset.available or asset.parent_node not in self.facility.nodes:
                 continue
             node_id = asset.parent_node
+            if node_id in claimed:
+                continue
             route = self.facility.shortest_path(
                 robot.at_node,
                 node_id,
