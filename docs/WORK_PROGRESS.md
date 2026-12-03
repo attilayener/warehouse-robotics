@@ -809,3 +809,33 @@ floats where sample dicts were expected — both fixed by splitting
 **Hardware/site-gated remainder (issues to file):** physical E3 validation
 runs with ground truth + payload/floor series, E4 site pilot, F-dimension
 thresholds from measured data, live-master VDA factsheet consumers.
+
+## Phase 6 — E4 site pilot protocol and evidence gate
+
+`docs/engineering/SITE_PILOT.md` defines the E4 site pilot: prerequisites
+(Phase 5 acceptance, physical E3 data, written site agreement, ISO 3691-4
+safety-case sign-off, site survey, matched logging), the mission-log schema,
+the bounded validated domain, gates SP-G1..SP-G4 and the exit criteria. The
+pilot itself remains blocked on hardware, site access and the safety-case
+workstream; no site evidence exists and none is claimed.
+
+`tools/site_pilot_eval.py` is the supporting software scope: it compares a
+site mission log with the same task mix replayed in simulation and reports
+success rate, duration, wait and deadlock KPIs with n / stdev / 95 %
+intervals, interval-overlap comparisons, and paired per-task differences.
+Repeated runs are representable (`(task_id, robot, run)` identifies a
+record; pairing aggregates repeats per task), so an N-repeat campaign no
+longer reads as duplicate keys. The verdict uses the paired differences as
+well as the marginal intervals: a difference that excludes zero is
+`divergent` even when wide intervals overlap, and fewer than two repeats per
+side is `insufficient_data` rather than a false match. The claim gate stays
+fail-closed — `--evidence E4`, every site record labelled `site`/`physical`,
+an explicit `--safety-case` reference, unique mission records — so a Gazebo
+fleet run copied into the site slot is refused rather than relabelled.
+Thresholds stay an input (VS-1).
+
+**Tests:** 13 `TestE4SitePilot` cases in `tests/test_phase6.py`.
+
+**Still open for E4:** the pilot execution and its data, F-dimension
+thresholds from that data, and the safety-case reference that makes any
+deployment claim permissible.

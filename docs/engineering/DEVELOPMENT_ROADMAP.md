@@ -138,8 +138,12 @@ fail-closed identity verification with a labelled simulation mock;
 `vehicle_factsheet` + `tools/export_factsheet.py` export VDA 5050-aligned
 vehicle factsheets; `tools/eval_run.py` computes E3 metrics (pose/velocity
 error, payload sensitivity, per-floor grouping) with mandatory E0–E4 evidence
-labels. Remaining acceptance items — measured F-dimension thresholds, E4 site
-pilot, physical E3 runs — are hardware/site-gated (issues #21+).
+labels. E4 site pilot protocol and evidence gate are specified in
+[SITE_PILOT.md](SITE_PILOT.md) with `tools/site_pilot_eval.py` (fail-closed E4
+label: refuses a simulation log in the site slot and demands the ISO 3691-4
+safety-case reference). Remaining acceptance items — measured F-dimension
+thresholds, executing the E4 pilot with site data, physical E3 runs — are
+hardware/site-gated (issues #21+).
 **Prerequisites:** Phase 5; site access; ISO 3691-4 safety-case workstream output for deployment claims.
 
 ## Phase 7 — Modularity expansion (progressive)
