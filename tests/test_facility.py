@@ -343,6 +343,42 @@ class ExporterTests(unittest.TestCase):
             self.assertIn(lane["start_vertex"], names)
             self.assertIn(lane["end_vertex"], names)
 
+    def test_rmf_graph_required_fields(self):
+        # Structural contract an RMF importer relies on: every vertex has
+        # name/x/y/yaw/type; every lane references existing vertex names and
+        # carries bidirectional + numeric max_velocity.
+        graph = to_rmf_nav_graph(self.facility)
+        self.assertEqual(graph["facility_map_version"], self.facility.facility_map_version)
+        for level in graph["levels"].values():
+            names = set()
+            for v in level["vertices"]:
+                for field in ("name", "x", "y", "yaw", "type"):
+                    self.assertIn(field, v)
+                self.assertIsInstance(v["x"], (int, float))
+                self.assertIsInstance(v["y"], (int, float))
+                names.add(v["name"])
+            for lane in level["lanes"]:
+                self.assertIn(lane["start"], names)
+                self.assertIn(lane["end"], names)
+                self.assertIsInstance(lane["bidirectional"], bool)
+                self.assertGreater(lane["max_velocity"], 0.0)
+
+    def test_lif_export_required_fields(self):
+        lif = to_lif(self.facility)
+        self.assertEqual(lif["frame"], self.facility.frame)
+        indices = set()
+        for v in lif["vertices"]:
+            for field in ("index", "name", "x", "y", "yaw", "node_type"):
+                self.assertIn(field, v)
+            self.assertIsInstance(v["index"], int)
+            indices.add(v["index"])
+        self.assertEqual(indices, set(range(len(self.facility.nodes))))
+        for lane in lif["lanes"]:
+            self.assertIsInstance(lane["index"], int)
+            self.assertIn(lane["start_vertex"], indices)
+            self.assertIn(lane["end_vertex"], indices)
+            self.assertGreater(lane["max_velocity"], 0.0)
+
     def test_vda5050_order_released_base_and_horizon(self):
         route = self.facility.shortest_path("pick_1", "drop_1")
         assert route is not None
