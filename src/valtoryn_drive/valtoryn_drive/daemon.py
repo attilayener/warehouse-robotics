@@ -159,7 +159,7 @@ class DriveDaemon:
 
     # -- command application -----------------------------------------------------
     def apply_command(self, commands: dict[str, float]) -> None:
-        """Validate a complete joint command, then apply it atomically."""
+        """Validate the whole batch before applying any joint targets."""
         if not isinstance(commands, dict):
             raise ValueError("'commands' must be a JSON object")
 

@@ -139,7 +139,7 @@ The bridge's own limitations remain important:
 
 ## 8. VDA 5050 v3 MQTT gateway
 
-`vda_mqtt.py` implements a thin MQTT transport over a pluggable paho-compatible client. It subscribes to VDA 5050 v3 order topics and publishes vehicle-state and instant-action documents using the expected topic naming scheme.
+`vda_mqtt.py` implements a thin MQTT prototype over a pluggable paho-compatible client. It subscribes to its current order-topic helper and emits state and instantActions payloads using its present helper-generated paths. **These paths are not yet VDA 5050 v3 topic-conformant.** The current helpers place the topic name before manufacturer/serial, while v3.0.0 §4.3 specifies `interfaceName/majorVersion/manufacturer/serialNumber/topic`. In addition, the prototype publishes `instantActions` from the robot side, while the standard requires fleet control to publish and the mobile robot to subscribe. Correct both before claiming protocol interoperability or connecting to a live master.
 
 Tests inject a fake MQTT client; a live broker and fleet master are not required for the unit suite. This verifies topic construction, handler routing and message-building behavior, not real broker interoperability.
 

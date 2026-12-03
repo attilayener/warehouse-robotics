@@ -14,7 +14,7 @@ Valtoryn Warehouse Robotics is an open engineering project for a modular autonom
 - **Fleet intelligence:** an internal versioned facility graph, route planning, capability-based dispatch, lane/node reservations, charging behavior, order lifecycle management, and a deterministic software fleet simulator.
 - **Multi-robot simulation:** a ROS fleet bridge connecting the facility coordinator to two namespaced Nav2 robots in Gazebo.
 - **Order integration:** a standard-library HTTP API with idempotency, optional bearer-token authentication, TLS, rate limiting, audit logging, and optional restart-safe JSON state persistence.
-- **External fleet integration:** VDA 5050 v3 JSON exporters and a thin MQTT gateway. Live-master interoperability and full horizon execution are not yet demonstrated.
+- **External fleet integration:** VDA 5050 v3 JSON exporters and a thin MQTT gateway prototype. Its current MQTT topic ordering and `instantActions` direction still need v3.0.0 conformance fixes; live-master interoperability and full horizon execution are not demonstrated.
 - **Drive development:** a CiA 402 codec, virtual CAN bus and virtual drive model, TCP drive daemon, and C++ ROS hardware client.
 
 See the [implementation status](docs/engineering/IMPLEMENTATION_STATUS.md) for the component-by-component evidence, current limitations, and open work.

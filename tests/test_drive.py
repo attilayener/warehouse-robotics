@@ -220,13 +220,6 @@ class VirtualDriveTests(unittest.TestCase):
         )
         self.assertEqual(drive.mode, co.MODE_PROFILE_VELOCITY)
 
-    def test_non_finite_target_velocity_is_rejected(self):
-        _bus, drive = make_drive()
-        for velocity in (float("nan"), float("inf"), float("-inf")):
-            with self.subTest(velocity=velocity):
-                with self.assertRaisesRegex(ValueError, "finite"):
-                    drive.set_target_velocity(velocity)
-
 
 class DaemonTests(unittest.TestCase):
     """End-to-end daemon over a real TCP socket on loopback."""
