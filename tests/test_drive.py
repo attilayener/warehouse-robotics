@@ -153,6 +153,13 @@ class VirtualDriveTests(unittest.TestCase):
             drive.tick(0.01)
         self.assertLessEqual(abs(drive.snapshot()["velocity"]), 2.0 + 1e-9)
 
+    def test_non_finite_target_velocity_is_rejected(self):
+        _bus, drive = make_drive()
+        for velocity in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(velocity=velocity):
+                with self.assertRaisesRegex(ValueError, "finite"):
+                    drive.set_target_velocity(velocity)
+
     def test_not_enabled_does_not_move(self):
         bus, drive = make_drive()
         send_nmt(bus, co.NMT_START)

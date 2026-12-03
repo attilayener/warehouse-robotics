@@ -9,7 +9,7 @@
 - **[FACT]** established by a cited source, always followed by a source ID such as [R04-S03].
 - **[CALC]** derived by a shown calculation from cited or labelled inputs.
 - **[EST]** engineering estimate or assumption (basis stated).
-- **[REC]** Valtoryn recommendation or proposal (engineering judgement, not established fact). Nothing in this document describes a Valtoryn capability that exists; every Valtoryn statement is a proposal.
+- **[REC]** Valtoryn recommendation or proposal (engineering judgement, not established fact). Recommendations in this 2026-11-07 research snapshot are not implementation evidence; consult the current implementation-status record before treating any capability as present.
 - **[UNRESOLVED]** could not be established from sources actually opened; the text states what would resolve it.
 
 ## 1. Scope and method
