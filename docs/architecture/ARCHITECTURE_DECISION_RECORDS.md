@@ -1,6 +1,10 @@
 # Architecture decision records — Valtoryn platform
 
-> **Status:** Proposed decisions (status = *proposed*, not implemented). Each ADR follows:
+> **Status:** Historical and active architecture decision records. Each ADR records the decision state at its
+> own date; later ADRs may supersede earlier choices. The word "proposed" in an older ADR is not a statement
+> about current implementation. See [TECHNOLOGY_DECISIONS.md](TECHNOLOGY_DECISIONS.md) for the current decision
+> summary and [IMPLEMENTATION_STATUS.md](../engineering/IMPLEMENTATION_STATUS.md) for delivery evidence.
+> Each ADR follows:
 > context/requirements → alternatives → evidence → trade-offs → recommendation → risks → unresolved.
 > Numbering continues across the project; these are the architecture-phase ADRs.
 

@@ -1,5 +1,7 @@
 # R04 — Robotics Software Stack Evaluation
-> **Status:** Research document — proposed findings, nothing here is implemented.
+> **Status:** Historical research snapshot dated 2026-11-07. This document records external-source evaluation and
+> stack recommendations at that date; it is not a current implementation report. Current software/build/simulation
+> evidence is maintained in [IMPLEMENTATION_STATUS.md](../engineering/IMPLEMENTATION_STATUS.md).
 > **Workstream:** R04 · **Last verified:** 2026-11-07 · **Evidence legend:** see below
 
 ## Evidence legend
@@ -20,7 +22,9 @@
 2. `docs.ros.org` and `www.ros.org` sit behind a bot-protection challenge that the fetch tools could not pass; I did not attempt to defeat it. Where ROS documentation was needed, I read the same documentation as reStructuredText source from the `ros2/ros2_documentation` GitHub repository (rolling branch), or as a mirror embedded in the eProsima Vulcanexus documentation site (a derivative copy of older ROS documentation; labelled "mirror" below and treated as weaker evidence for current-distro statements).
 3. Most pages were read through a summarising fetch tool, so the extracted statements are that tool's rendering of the page. Items that matter most were cross-checked: the REP files and the four `rosdistro` distribution files were downloaded and searched locally, and key dates were compared across two sources where both existed.
 4. REP-2000 as fetched from `ros-infrastructure/rep` (master) has no Lyrical section and a Rolling note dated May 2025 [R04-S02]; the Lyrical platform data therefore comes from the Lyrical supported-platforms source page [R04-S03], not from REP-2000.
-5. No hardware or software was run or benchmarked. No performance numbers in this document are measurements; where a source gives none, this document says so.
+5. No hardware or Valtoryn software was run or benchmarked as part of this research review on 2026-11-07.
+   No performance numbers in this document are Valtoryn measurements. Subsequent repository software/CI work
+   is documented separately in the implementation-status record.
 
 ## 2. Findings
 

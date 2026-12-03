@@ -1,31 +1,33 @@
 # Technology decisions — Valtoryn platform
 
-> **Status:** Proposed decisions with evidence. Nothing is implemented or selected finally; owner approval
-> and the decision gates below are required. Detailed rationale lives in [ARCHITECTURE_DECISION_RECORDS.md](ARCHITECTURE_DECISION_RECORDS.md).
+> **Status:** Living technology decision record. Decisions below distinguish adopted software baselines,
+> prototypes, deferred options and open procurement/hardware choices. This document records design rationale;
+> it is not the implementation status report. See [IMPLEMENTATION_STATUS.md](../engineering/IMPLEMENTATION_STATUS.md)
+> and [DEVELOPMENT_ROADMAP.md](../engineering/DEVELOPMENT_ROADMAP.md) for current delivery evidence.
 > **Basis:** R01–R08 audited research.
 
 ## 1. Decision summary
 
 | # | Decision | Status | Basis |
 |---|---|---|---|
-| TD-1 | ROS 2 as middleware | **Proposed — adopt** | Only maintained ecosystem meeting all requirements; R01 §8, R04 §4.1 |
-| TD-2 | ROS 2 distribution: Jazzy primary baseline, Lyrical tracked | **Proposed — active baseline Jazzy** | R04 §4.1/§4.3; Gate G-A JetPack 7.2 alignment requires Ubuntu 24.04 LTS; pending owner decision |
-| TD-3 | ros2_control as hardware abstraction | **Proposed — adopt** | Closest existing match; R01 §2.3, R02 §3.2 |
-| TD-4 | Nav2 as navigation stack behind Valtoryn interface | **Proposed — adopt** | Multi-kinematics, funded maintainer, plugin model; R01 §3, R06 §8.1 |
-| TD-5 | SLAM Toolbox + AMCL/robot_localization for localisation | **Proposed — adopt, keep swappable** | R04 §4.1, R06 §8.5 |
-| TD-6 | BehaviorTree.CPP for task orchestration | **Proposed — adopt** | Nav2 precedent; R01 §8 |
-| TD-7 | Gazebo Harmonic + ros_gz + gz_ros2_control as default simulator | **Proposed — adopt** | Official ROS Jazzy paired LTS; R04 §2.5, R05 §4 |
-| TD-8 | Fast DDS (`rmw_fastrtps_cpp`) default RMW; Zenoh spike | **Proposed — adopt w/ spike** | Default best-supported; Zenoh Tier 1 for fleet scale; R04 §2.7, §4.6 |
-| TD-9 | VDA 5050 v3 as external fleet protocol only | **Proposed — adopt spec, build gateway** | R01 §5.3, R07 §4.3 |
-| TD-10 | Open-RMF as optional backend, never core | **Proposed — adopt position** | R01 §5.1, R07 §4.3 |
-| TD-11 | Minimal reservation-based baseline fleet coordinator | **Proposed — build** | R01 §8, R07 §4.3 |
-| TD-12 | Declarative robot config + generated artifacts + capability manifest | **Proposed — build (thin layer on ROS)** | R02 §6–7 |
-| TD-13 | C++20 for control/RT/interfaces; Python for tools/launch/tests; no Rust on robot path | **Proposed — adopt** | R04 §4.1 |
-| TD-14 | WSL2/dev container for Windows dev; Linux primary | **Proposed — adopt** | R04 §4.5, R05 §3.11 |
-| TD-15 | Certified safety hardware separate from ROS; ROS read-only consumer | **Proposed — adopt** | R08 §4, R03 §15.5 |
-| TD-16 | Buy certified battery pack/BMS; do not design cell packs in gen-1 | **Proposed — adopt** | R08 §3, R03 §11 |
-| TD-17 | Differential-drive reference chassis first | **Proposed — adopt** | R03 §15.2, R04 controllers, VDA 5050 extensible kinematics |
-| TD-18 | rosbag2/MCAP recording; launch_testing + Gazebo-in-loop tests | **Proposed — adopt** | R04 §4.4 |
+| TD-1 | ROS 2 as middleware | **Adopted — ROS 2 Jazzy CI baseline** | Only maintained ecosystem meeting all requirements; R01 §8, R04 §4.1 |
+| TD-2 | ROS 2 distribution: Jazzy primary baseline, Lyrical tracked | **Decided — Jazzy on Ubuntu 24.04; CI baseline** | Gate G-A / ADR-013; Lyrical is not the current robot target |
+| TD-3 | ros2_control as hardware abstraction | **Adopted — ros2_control software component implemented** | Closest existing match; R01 §2.3, R02 §3.2 |
+| TD-4 | Nav2 as navigation stack behind Valtoryn interface | **Adopted — Nav2 in Gazebo simulation/CI** | Multi-kinematics, funded maintainer, plugin model; R01 §3, R06 §8.1 |
+| TD-5 | SLAM Toolbox + AMCL/robot_localization for localisation | **Partially implemented — AMCL/SLAM configuration; physical localization unvalidated** | R04 §4.1, R06 §8.5 |
+| TD-6 | BehaviorTree.CPP for task orchestration | **Adopted — BehaviorTree.CPP package implemented** | Nav2 precedent; R01 §8 |
+| TD-7 | Gazebo Harmonic + ros_gz + gz_ros2_control as default simulator | **Adopted — Gazebo Harmonic CI simulation baseline** | Official ROS Jazzy paired LTS; R04 §2.5, R05 §4 |
+| TD-8 | Fast DDS (`rmw_fastrtps_cpp`) default RMW; Zenoh spike | **Configured — rmw_fastrtps_cpp baseline; Zenoh evaluation deferred** | Default best-supported; Zenoh Tier 1 for fleet scale; R04 §2.7, §4.6 |
+| TD-9 | VDA 5050 v3 as external fleet protocol only | **Prototype implemented — v3 JSON/MQTT gateway; live interoperability open** | R01 §5.3, R07 §4.3 |
+| TD-10 | Open-RMF as optional backend, never core | **Deferred — optional adapter; upstream validation open** | R01 §5.1, R07 §4.3 |
+| TD-11 | Minimal reservation-based baseline fleet coordinator | **Implemented baseline — software coordinator and simulation; physical fleet open** | R01 §8, R07 §4.3 |
+| TD-12 | Declarative robot config + generated artifacts + capability manifest | **Implemented — robot schemas, manifests and generators; runtime hot-swap open** | R02 §6–7 |
+| TD-13 | C++20 for control/RT/interfaces; Python for tools/launch/tests; no Rust on robot path | **Adopted in current codebase — C++ control/ROS components, Python tools and tests** | R04 §4.1 |
+| TD-14 | WSL2/dev container for Windows dev; Linux primary | **Development preference — not a required deployment topology** | R04 §4.5, R05 §3.11 |
+| TD-15 | Certified safety hardware separate from ROS; ROS read-only consumer | **Adopted architectural boundary — physical safety channel and certification open** | R08 §4, R03 §15.5 |
+| TD-16 | Buy certified battery pack/BMS; do not design cell packs in gen-1 | **Recommendation — procurement decision not made** | R08 §3, R03 §11 |
+| TD-17 | Differential-drive reference chassis first | **Implemented first reference variant in configuration/simulation; physical chassis unvalidated** | R03 §15.2, R04 controllers, VDA 5050 extensible kinematics |
+| TD-18 | rosbag2/MCAP recording; launch_testing + Gazebo-in-loop tests | **Partially implemented — CI scenarios; MCAP recording/release policy open** | R04 §4.4 |
 | TD-19 | No new middleware/simulator/navigation/safety stack | **Confirmed constraint** | R01 §8 |
 
 ## 2. Explicitly rejected / deferred
