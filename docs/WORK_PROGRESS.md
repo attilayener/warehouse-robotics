@@ -751,3 +751,21 @@ Started 2026-12-04. All work targets ROS 2 Jazzy (G-A decided, ADR-013).
 - Safety-domain physical channel (HA-6 owned by safety workstream)
 - MCU↔compute link decision (HA-5)
 - Hardware procurement itself
+
+**CI status:** green on `0338b03` (run 47033924019) — all three jobs pass,
+including the colcon build of `valtoryn_diff_drive` with the new
+drive-daemon client and `valtoryn_drive`/`valtoryn_safety` ament_python
+packages. 246 unit tests pass locally.
+
+**Issues filed for hardware-blocked work:**
+- #18 physical CAN bench validation of drive daemon + CiA 402 codec
+- #19 IMU driver integration + Allan variance on real sensor
+- #20 safety-domain physical channel (HA-6) + MCU link decision (HA-5)
+
+**Phase 5 software scope: complete.** Acceptance items achievable without
+physical hardware are done: sim↔real interface parity demonstrated
+(`run_hil_check.py` URDF↔daemon contract check), HIL loop stable (software
+HIL), safety state consumption defined and unit-tested, commissioning
+tooling implemented. Remaining acceptance items (HIL on real drives, E2
+component data, safety state on physical channel) are hardware-gated per
+the issues above.
