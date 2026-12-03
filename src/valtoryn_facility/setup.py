@@ -11,6 +11,11 @@ setup(
         ("share/" + package_name, ["package.xml"]),
     ],
     install_requires=["setuptools"],
+    extras_require={
+        # Optional: only needed to run the VDA 5050 MQTT gateway against a
+        # real broker (tests use a fake client and need nothing extra).
+        "vda-mqtt": ["paho-mqtt>=2.0,<3.0"],
+    },
     zip_safe=True,
     maintainer="Ram Bhogesara",
     maintainer_email="bhogesara.ram23@gmail.com",

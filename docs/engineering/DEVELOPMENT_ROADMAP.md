@@ -75,8 +75,8 @@ API skeleton.
 `src/valtoryn_facility/`
 (`facility_model`, `exporters`, `dispatch`, `coordinator`, `sim`, `api`) over the validated reference
 facility `facilities/warehouse_ref.yaml`, with `tools/check_facility.py`, `tools/run_fleet_sim.py` and
-`tools/serve_fleet_api.py` in the repository and 43 + 29 unit tests in `tests/test_facility.py` and
-`tests/test_fleet_api.py`. Completed: facility model and schema, LIF / RMF graph / Nav2 GeoJSON / VDA 5050
+`tools/serve_fleet_api.py` in the repository and 200+ unit tests across `tests/` (facility, API,
+VDA 5050 codecs, MQTT gateway, dispatch, persistence). Completed: facility model and schema, LIF / RMF graph / Nav2 GeoJSON / VDA 5050
 order exporters, default-deny capability dispatch, whole-route reservation queueing, idempotent order
 lifecycle with `NEEDS_VERIFICATION`, two-robot coordination in a deterministic software simulation
 (including simulated comms loss), a WMS-facing order API skeleton (stdlib HTTP service with
