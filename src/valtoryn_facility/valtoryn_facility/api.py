@@ -38,16 +38,19 @@ Contract (all under ``/api/v1``):
 ============================  =================================================
 
 Status: implemented software skeleton (unit-tested offline over real HTTP on
-loopback). It is **not** a production service and makes no interoperability
-claim: there is no authentication, no TLS, no persistence, no rate limiting,
-no clock synchronisation and no WMS adapter. The contract has not been
-validated with an actual WMS, and no Open-RMF or VDA 5050 transport is
-involved.
+loopback). Optional bearer-token authentication and TLS are available via
+``make_server``/``serve_fleet_api``, but it is **not** a production service and
+makes no interoperability claim: there is no persistence here (the service
+accepts an optional state file), no rate limiting, no clock synchronisation
+and no WMS adapter. The contract has not been validated with an actual WMS,
+and no Open-RMF or VDA 5050 transport is involved.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import re
+import ssl
 import sys
 import threading
 import time
@@ -515,6 +518,21 @@ class FleetApiHandler(BaseHTTPRequestHandler):
     def service(self) -> OrderService:
         return self.server.service  # type: ignore[attr-defined]
 
+    @property
+    def auth_token(self) -> str | None:
+        return getattr(self.server, "auth_token", None)  # type: ignore[attr-defined]
+
+    def _authenticated(self) -> bool:
+        token = self.auth_token
+        if token is None:
+            return True
+        path = urlparse(self.path).path
+        if path.rstrip("/") == f"{API_PREFIX}/health":
+            return True  # liveness stays open for load balancers/probes
+        header = self.headers.get("Authorization", "")
+        expected = f"Bearer {token}"
+        return hmac.compare_digest(header, expected)
+
     # ---- plumbing -----------------------------------------------------
     def log_message(self, format: str, *args: Any) -> None:
         log = getattr(self.server, "log", None)
@@ -571,6 +589,18 @@ class FleetApiHandler(BaseHTTPRequestHandler):
         return document
 
     def _route(self, method: str) -> None:
+        if not self._authenticated():
+            self._send(
+                401,
+                {
+                    "error": {
+                        "code": "UNAUTHORIZED",
+                        "detail": "missing or invalid bearer token",
+                    }
+                },
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+            return
         path = urlparse(self.path).path
         if len(path) > 1 and path.endswith("/"):
             path = path.rstrip("/")
@@ -742,9 +772,11 @@ class FleetApiServer(ThreadingHTTPServer):
         server_address: tuple[str, int],
         service: OrderService,
         log: Callable[[str], None] | None = None,
+        auth_token: str | None = None,
     ) -> None:
         self.service = service
         self.log = log
+        self.auth_token = auth_token
         super().__init__(server_address, FleetApiHandler)
 
 
@@ -753,9 +785,25 @@ def make_server(
     host: str = "127.0.0.1",
     port: int = 8080,
     log: Callable[[str], None] | None = None,
+    auth_token: str | None = None,
+    certfile: str | None = None,
+    keyfile: str | None = None,
 ) -> FleetApiServer:
-    """Bind a server without serving; call ``serve_forever()`` (or a thread)."""
-    return FleetApiServer((host, port), service, log)
+    """Bind a server without serving; call ``serve_forever()`` (or a thread).
+
+    ``auth_token`` enables bearer-token auth on every route except
+    ``/api/v1/health``. ``certfile``/``keyfile`` wrap the listening socket
+    in TLS (both must be given together).
+    """
+    server = FleetApiServer((host, port), service, log, auth_token=auth_token)
+    if certfile is not None or keyfile is not None:
+        if not certfile or not keyfile:
+            server.server_close()
+            raise ValueError("certfile and keyfile must be given together")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certfile, keyfile)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    return server
 
 
 def stderr_log(message: str) -> None:

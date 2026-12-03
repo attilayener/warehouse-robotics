@@ -422,5 +422,89 @@ class ApiTestCase(unittest.TestCase):
         self.assertEqual(listed["count"], 1)
 
 
+class ApiAuthTestCase(unittest.TestCase):
+    """Bearer-token auth on the fleet API (health stays open)."""
+
+    TOKEN = "test-token-123"
+
+    def setUp(self) -> None:
+        self.facility = load_facility()
+        self.coordinator = FleetCoordinator(self.facility, build_fleet())
+        self.service = OrderService(
+            self.facility, self.coordinator, clock=lambda: 0.0
+        )
+        self.server = make_server(
+            self.service, host="127.0.0.1", port=0, log=None,
+            auth_token=self.TOKEN,
+        )
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, daemon=True
+        )
+        self.thread.start()
+        host, port = self.server.server_address[:2]
+        self.base = f"http://{host}:{port}{API_PREFIX}"
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        token: str | None = None,
+    ) -> tuple[int, dict]:
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Content-Type": "application/json"}
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
+        request = urllib.request.Request(
+            self.base + path, data=data, method=method, headers=headers
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                return response.status, json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as exc:
+            payload = exc.read()
+            return exc.code, json.loads(payload) if payload.strip() else {}
+
+    def test_health_is_open_without_token(self) -> None:
+        status, _ = self.request("GET", "/health")
+        self.assertEqual(status, 200)
+
+    def test_routes_require_token(self) -> None:
+        status, payload = self.request("GET", "/orders")
+        self.assertEqual(status, 401)
+        self.assertEqual(payload["error"]["code"], "UNAUTHORIZED")
+
+    def test_wrong_token_is_rejected(self) -> None:
+        status, _ = self.request("GET", "/orders", token="wrong")
+        self.assertEqual(status, 401)
+
+    def test_valid_token_is_accepted(self) -> None:
+        status, payload = self.request("GET", "/orders", token=self.TOKEN)
+        self.assertEqual(status, 200)
+        self.assertIn("orders", payload)
+
+    def test_token_protects_writes_too(self) -> None:
+        body = {
+            "order_id": "auth-1",
+            "task_type": "move_pallet",
+            "required_capabilities": MOVE_CAPS,
+            "pickup_node": "pick_1",
+            "dropoff_node": "drop_1",
+        }
+        status, _ = self.request("POST", "/orders", body)
+        self.assertEqual(status, 401)
+        status, _ = self.request(
+            "POST", "/orders", body,
+            token=self.TOKEN,
+        )
+        # No Idempotency-Key -> still a contract error, but auth passed.
+        self.assertNotEqual(status, 401)
+
+
 if __name__ == "__main__":
     unittest.main()

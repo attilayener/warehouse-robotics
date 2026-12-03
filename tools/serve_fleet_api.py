@@ -69,11 +69,34 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--quiet", action="store_true", help="do not log each request")
     parser.add_argument(
+        "--token",
+        default=None,
+        help="bearer token required on all routes except /health (prefer --token-file)",
+    )
+    parser.add_argument(
+        "--token-file",
+        type=Path,
+        default=None,
+        help="file containing the bearer token (first line, whitespace-trimmed)",
+    )
+    parser.add_argument("--cert", type=Path, default=None, help="TLS certificate file")
+    parser.add_argument("--key", type=Path, default=None, help="TLS private key file")
+    parser.add_argument(
         "--self-check",
         action="store_true",
         help="serve briefly, request /health over loopback, then exit",
     )
     args = parser.parse_args(argv)
+
+    token = args.token
+    if args.token_file is not None:
+        token = args.token_file.read_text(encoding="utf-8").splitlines()[0].strip()
+    if args.token and args.token_file:
+        print("ERROR: use either --token or --token-file, not both", file=sys.stderr)
+        return 1
+    if (args.cert is None) != (args.key is None):
+        print("ERROR: --cert and --key must be given together", file=sys.stderr)
+        return 1
 
     facility = load_facility(args.facility)
     if args.state_file is not None and args.state_file.exists():
@@ -87,7 +110,13 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         server = make_server(
-            service, host=args.host, port=args.port, log=None if args.quiet else stderr_log
+            service,
+            host=args.host,
+            port=args.port,
+            log=None if args.quiet else stderr_log,
+            auth_token=token,
+            certfile=str(args.cert) if args.cert else None,
+            keyfile=str(args.key) if args.key else None,
         )
     except OSError as exc:
         print(f"ERROR: cannot bind {args.host}:{args.port}: {exc}", file=sys.stderr)
@@ -99,7 +128,12 @@ def main(argv: list[str] | None = None) -> int:
     host, port = server.server_address[:2]
     print(f"facility : {facility.name} (map version {facility.facility_map_version})")
     print(f"robots   : {', '.join(sorted(coordinator.robots))}")
-    print(f"listening: http://{host}:{port}{API_PREFIX}")
+    scheme = "https" if args.cert else "http"
+    print(f"listening: {scheme}://{host}:{port}{API_PREFIX}")
+    if token:
+        print("auth     : bearer token required (except /health)")
+    if args.cert:
+        print(f"tls      : {args.cert} / {args.key}")
     print("endpoints: /health /facility /orders /orders/{id} /orders/{id}/outcome")
     print("           /orders/{id}/verification /dispatch /robots /robots/{id}")
     print("           /robots/{id}/position /robots/{id}/completed")
