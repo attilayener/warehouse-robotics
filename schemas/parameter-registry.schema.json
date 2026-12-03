@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "parameter-registry.schema.json",
+  "title": "Valtoryn parameter registry entry",
+  "description": "One calibrated/configured parameter with provenance. Every numeric robot parameter used by controllers, kinematics, or commissioning must appear here with a source tag ([FACT]/[CALC]/[EST]/[REC]/[UNRESOLVED] discipline from CLAUDE.md).",
+  "type": "object",
+  "required": ["name", "value", "unit", "source"],
+  "additionalProperties": false,
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+      "description": "Dotted parameter name, e.g. odom.kx or imu.gx.bias_instability"
+    },
+    "value": {
+      "type": ["number", "string", "boolean", "null"],
+      "description": "null permitted only with source UNRESOLVED"
+    },
+    "unit": {
+      "type": "string",
+      "description": "SI unit or 'unitless'; empty string allowed for dimensionless"
+    },
+    "source": {
+      "type": "string",
+      "enum": ["FACT", "CALC", "EST", "REC", "UNRESOLVED", "MEASURED"],
+      "description": "Provenance tag. MEASURED = collected on physical hardware (E2+ data)."
+    },
+    "source_ref": {
+      "type": "string",
+      "description": "Pointer to the evidence: doc section, calibration run id, datasheet, or measurement log"
+    },
+    "calibration_id": {
+      "type": "string",
+      "description": "Link to a ChassisCalibration record / commissioning run"
+    },
+    "applies_to": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Robot/module ids this parameter applies to; empty = platform default"
+    },
+    "notes": { "type": "string" }
+  }
+}
