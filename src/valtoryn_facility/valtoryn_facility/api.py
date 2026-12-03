@@ -522,6 +522,21 @@ class FleetApiHandler(BaseHTTPRequestHandler):
     def auth_token(self) -> str | None:
         return getattr(self.server, "auth_token", None)  # type: ignore[attr-defined]
 
+    def _rate_limited(self) -> bool:
+        limit = getattr(self.server, "rate_limit", None)
+        if limit is None:
+            return False
+        now = time.monotonic()
+        key = self.client_address[0]
+        with self.server._buckets_lock:  # type: ignore[attr-defined]
+            tokens, last = self.server._buckets.get(key, (float(limit), now))  # type: ignore[attr-defined]
+            tokens = min(float(limit), tokens + (now - last) * float(limit))
+            if tokens < 1.0:
+                self.server._buckets[key] = (tokens, now)  # type: ignore[attr-defined]
+                return True
+            self.server._buckets[key] = (tokens - 1.0, now)  # type: ignore[attr-defined]
+            return False
+
     def _authenticated(self) -> bool:
         token = self.auth_token
         if token is None:
@@ -589,6 +604,18 @@ class FleetApiHandler(BaseHTTPRequestHandler):
         return document
 
     def _route(self, method: str) -> None:
+        if self._rate_limited():
+            self._send(
+                429,
+                {
+                    "error": {
+                        "code": "RATE_LIMITED",
+                        "detail": "too many requests; retry later",
+                    }
+                },
+                headers={"Retry-After": "1"},
+            )
+            return
         if not self._authenticated():
             self._send(
                 401,
@@ -773,10 +800,16 @@ class FleetApiServer(ThreadingHTTPServer):
         service: OrderService,
         log: Callable[[str], None] | None = None,
         auth_token: str | None = None,
+        rate_limit: float | None = None,
     ) -> None:
         self.service = service
         self.log = log
         self.auth_token = auth_token
+        # Token bucket per client address: ``rate_limit`` requests/second.
+        # None disables limiting (development default).
+        self.rate_limit = rate_limit
+        self._buckets: dict[str, tuple[float, float]] = {}
+        self._buckets_lock = threading.Lock()
         super().__init__(server_address, FleetApiHandler)
 
 
@@ -788,14 +821,18 @@ def make_server(
     auth_token: str | None = None,
     certfile: str | None = None,
     keyfile: str | None = None,
+    rate_limit: float | None = None,
 ) -> FleetApiServer:
     """Bind a server without serving; call ``serve_forever()`` (or a thread).
 
     ``auth_token`` enables bearer-token auth on every route except
     ``/api/v1/health``. ``certfile``/``keyfile`` wrap the listening socket
-    in TLS (both must be given together).
+    in TLS (both must be given together). ``rate_limit`` (requests/second
+    per client) enables a token-bucket limiter returning HTTP 429.
     """
-    server = FleetApiServer((host, port), service, log, auth_token=auth_token)
+    server = FleetApiServer(
+        (host, port), service, log, auth_token=auth_token, rate_limit=rate_limit
+    )
     if certfile is not None or keyfile is not None:
         if not certfile or not keyfile:
             server.server_close()

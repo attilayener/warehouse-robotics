@@ -82,6 +82,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cert", type=Path, default=None, help="TLS certificate file")
     parser.add_argument("--key", type=Path, default=None, help="TLS private key file")
     parser.add_argument(
+        "--rate-limit",
+        type=float,
+        default=None,
+        help="max requests/second per client (token bucket); omit to disable",
+    )
+    parser.add_argument(
         "--self-check",
         action="store_true",
         help="serve briefly, request /health over loopback, then exit",
@@ -117,6 +123,7 @@ def main(argv: list[str] | None = None) -> int:
             auth_token=token,
             certfile=str(args.cert) if args.cert else None,
             keyfile=str(args.key) if args.key else None,
+            rate_limit=args.rate_limit,
         )
     except OSError as exc:
         print(f"ERROR: cannot bind {args.host}:{args.port}: {exc}", file=sys.stderr)

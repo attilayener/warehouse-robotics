@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -504,6 +505,45 @@ class ApiAuthTestCase(unittest.TestCase):
         )
         # No Idempotency-Key -> still a contract error, but auth passed.
         self.assertNotEqual(status, 401)
+
+
+class ApiRateLimitTestCase(unittest.TestCase):
+    """Token-bucket rate limiting on the fleet API."""
+
+    def setUp(self) -> None:
+        self.facility = load_facility()
+        self.coordinator = FleetCoordinator(self.facility, build_fleet())
+        self.service = OrderService(
+            self.facility, self.coordinator, clock=lambda: 0.0
+        )
+        self.server = make_server(
+            self.service, host="127.0.0.1", port=0, log=None,
+            rate_limit=2.0,
+        )
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, daemon=True
+        )
+        self.thread.start()
+        host, port = self.server.server_address[:2]
+        self.base = f"http://{host}:{port}{API_PREFIX}"
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+    def test_burst_then_429(self) -> None:
+        # Drain the bucket directly, then the next request must be limited.
+        self.server._buckets.clear()
+        self.server._buckets["127.0.0.1"] = (0.0, time.monotonic())
+        request = urllib.request.Request(self.base + "/health")
+        try:
+            urllib.request.urlopen(request, timeout=15)
+            self.fail("expected 429")
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 429)
+            payload = json.loads(exc.read())
+            self.assertEqual(payload["error"]["code"], "RATE_LIMITED")
 
 
 if __name__ == "__main__":
