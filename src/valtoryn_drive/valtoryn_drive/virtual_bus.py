@@ -61,11 +61,14 @@ class VirtualCanBus:
 
 
 class SocketCanBus:
-    """socketcan transport backed by python-can.
+    """Incomplete SocketCAN transport scaffold backed by python-can.
 
-    Requires the ``python-can`` package and a configured CAN interface
-    (e.g. ``can0``). Raises a clear error at construction when either is
-    unavailable so the daemon fails closed rather than silently degrading.
+    This class can open a python-can SocketCAN bus and install a receive
+    notifier, but its drive-node subscription interface is not implemented
+    and no physical CiA 402 drive adapter consumes it. It is not currently
+    usable by DriveDaemon and must not be treated as a physical backend.
+    Requires python-can and a configured interface if used for transport
+    development.
     """
 
     def __init__(self, channel: str, bitrate: int = 500_000) -> None:
@@ -91,7 +94,7 @@ class SocketCanBus:
         # python-can notifiers are set up per bus in start(); individual
         # arbitration-id filtering happens in the daemon dispatch.
         raise NotImplementedError(
-            "SocketCanBus uses subscribe_all dispatch; filter by arbitration id"
+            "SocketCanBus drive-node dispatch is not implemented; physical drive support is unavailable"
         )
 
     def subscribe_all(self, callback: RxCallback) -> None:

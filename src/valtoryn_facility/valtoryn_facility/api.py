@@ -37,13 +37,15 @@ Contract (all under ``/api/v1``):
 ``GET  /snapshot``            Full coordinator snapshot.
 ============================  =================================================
 
-Status: implemented software skeleton (unit-tested offline over real HTTP on
-loopback). Optional bearer-token authentication and TLS are available via
-``make_server``/``serve_fleet_api``, but it is **not** a production service and
-makes no interoperability claim: there is no persistence here (the service
-accepts an optional state file), no rate limiting, no clock synchronisation
-and no WMS adapter. The contract has not been validated with an actual WMS,
-and no Open-RMF or VDA 5050 transport is involved.
+Status: implemented software prototype (unit-tested offline over real HTTP on
+loopback). Optional bearer-token authentication, TLS, per-client rate limiting,
+audit logging and restart-safe single-file JSON persistence are available via
+``make_server``/``serve_fleet_api``. It is **not** a production service and
+makes no WMS interoperability claim: there is no authorization-scope model,
+distributed/transactional database, clock synchronization or WMS adapter.
+The contract has not been validated with an actual WMS. The VDA 5050 MQTT
+gateway is a separate module (``vda_mqtt.py``), and full horizon semantics
+and live-master interoperability remain unverified.
 """
 from __future__ import annotations
 

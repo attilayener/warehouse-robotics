@@ -1,6 +1,6 @@
 # System architecture — Valtoryn Warehouse Robotics platform
 
-> **Status:** Proposed architecture. Nothing is implemented. All names below are proposals.
+> **Status:** Architecture reference. The architecture is partly implemented in the repository and partly remains a target design. Current component evidence and limitations are tracked in [IMPLEMENTATION_STATUS.md](../engineering/IMPLEMENTATION_STATUS.md). The requirements and boundaries below remain normative design intent unless a component status says otherwise.
 > **Basis:** audited research R01–R08. Every layer decision cites its research basis; open items are marked.
 
 ## 1. Design goals and constraints
@@ -172,3 +172,18 @@ All intra-robot contracts use ROS 2 (topics/services/actions) unless stated. Ext
 - No runtime hot-plug of motion/safety modules (R02 R16).
 - No claim that simulation results are physical validation (R05 §7).
 - No VDA 5050 conformance claim until a neutral conformance suite exists (R07 unresolved).
+
+
+## 12. Current implementation mapping and constraints
+
+As of 3 December 2026, the repository contains the configuration/generation layer, ROS 2 Jazzy packages, Gazebo Harmonic/Nav2 simulation, a two-robot Gazebo fleet bridge, a facility/fleet software layer, an HTTP order API, a thin VDA 5050 v3 MQTT gateway, and drive-development software. The latest recorded CI run ([47046295023](https://github.com/valtoryn/warehouse-robotics/actions/runs/47046295023)) passed static/unit checks, the ROS 2 integration build, Gazebo/Nav2 scenarios, and the two-robot bring-up check.
+
+The architecture diagram remains a target decomposition; it must not be read as proof that every layer is fully implemented. In particular:
+
+- The physical CAN/CiA 402 path is incomplete. The drive daemon currently supports virtual drives only and rejects SocketCAN; the C++ daemon client does not make the physical path operational.
+- Safety-domain hardware and its physical communication channel are not implemented or certified. ROS safety-gate code is diagnostic/software groundwork only.
+- Docking and material-handling primitives remain fail-closed stubs.
+- VDA 5050 MQTT, WMS API, and facility exporters are prototypes with explicit interoperability gaps.
+- Two-robot evidence is Gazebo simulation, not site or physical validation.
+
+See the [implementation status](../engineering/IMPLEMENTATION_STATUS.md) and [development roadmap](../engineering/DEVELOPMENT_ROADMAP.md) before making capability claims.

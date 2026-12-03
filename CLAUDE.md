@@ -51,10 +51,19 @@ collaborators, organization membership or ownership. The owner is the sole proje
   - **[REC]** Valtoryn recommendation or proposal
   - **[UNRESOLVED]** not established
 - Keep the status taxonomy explicit: *confirmed requirement* / *proposed architecture* / *implemented* /
-  *simulated* / *physically validated*. At the time of writing, nothing is implemented, simulated or physically
-  validated.
+  *build-tested* / *simulated* / *physically validated*. Use
+  `docs/engineering/IMPLEMENTATION_STATUS.md` as the current baseline and verify it against source and CI before
+  editing any status claim. Never copy an old status statement forward without checking it.
 - Passing simulation tests is never physical safety certification. Nothing in this project is safety-rated unless a
   qualified third-party assessment says so and that assessment is linked from the repository.
+
+## Current repository state
+
+The repository contains implemented ROS 2 packages, configuration tooling, Gazebo/Nav2 simulation, a facility/fleet
+software layer, order API, VDA 5050 gateway prototype, and drive-development code. Current evidence and explicit
+limitations are maintained in `docs/engineering/IMPLEMENTATION_STATUS.md`. In particular, the physical SocketCAN/CiA
+402 drive adapter and physical safety channel are not complete. Do not describe the generated physical backend or
+C++ daemon client as proof of a working physical drive path.
 
 ## Repository conventions
 

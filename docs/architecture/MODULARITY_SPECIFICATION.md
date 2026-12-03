@@ -1,6 +1,9 @@
 # Modularity specification — Valtoryn platform
 
-> **Status:** Proposed specification. Nothing is implemented.
+> **Status:** Target modularity specification with partial software implementation. Robot configuration,
+> manifests, validation/generation tooling, a second configuration-only sensor variant, and fleet capability
+> declarations exist. Mechanical module interfaces, arbitrary runtime discovery, physical hot-swap, and
+> general-purpose reconfiguration are not implemented. See [IMPLEMENTATION_STATUS.md](../engineering/IMPLEMENTATION_STATUS.md).
 > **Basis:** R02 (primary), R03 §15, R06 §8, R07 §4. Resolves the R06/R07 facility-model split noted in
 > [RESEARCH_AUDIT.md](../RESEARCH_AUDIT.md).
 

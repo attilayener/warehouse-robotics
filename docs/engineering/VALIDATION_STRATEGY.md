@@ -1,6 +1,6 @@
 # Validation strategy — Valtoryn platform
 
-> **Status:** Proposed strategy. No hardware exists; every hardware-dependent threshold is pending measurement.
+> **Status:** Active validation strategy. Software unit, ROS integration and simulation evidence is present; physical E2–E4 data and every hardware-dependent threshold remain pending measurement.
 > **Basis:** R05 §6–8 (test taxonomy, E0–E4, F1–F20), R08 §5 (L0–L4 evidence ladder), R06 §8.8, R02 §5.4.
 > One ladder is used throughout: **E0–E4** (simulation evidence) and **L0–L4** (safety-case evidence,
 > R08) are different axes — software/sim evidence never substitutes for safety validation.

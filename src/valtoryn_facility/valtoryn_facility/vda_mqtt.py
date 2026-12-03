@@ -6,12 +6,21 @@ implements spec 2.0.0 only, so Valtoryn speaks VDA 5050 **v3** JSON directly
 over MQTT using the codecs in :mod:`valtoryn_facility.exporters` (validated
 against the vendored upstream schemas).
 
-Topic layout follows the VDA 5050 convention::
+Current prototype topic paths (not yet VDA 5050 v3-conformant)::
 
-    vda5050/v3/order/{manufacturer}/{serialNumber}          master -> vehicle
-    vda5050/v3/state/{manufacturer}/{serialNumber}          vehicle -> master
-    vda5050/v3/instantActions/{manufacturer}/{serialNumber} vehicle -> master
-    vda5050/v3/visualization/{manufacturer}/{serialNumber}  vehicle -> master
+    vda5050/v3/order/{manufacturer}/{serialNumber}
+    vda5050/v3/state/{manufacturer}/{serialNumber}
+    vda5050/v3/instantActions/{manufacturer}/{serialNumber}
+    vda5050/v3/visualization/{manufacturer}/{serialNumber}
+
+VDA 5050 v3.0.0 §4.3 uses the topic-level order
+`interfaceName/majorVersion/manufacturer/serialNumber/topic`; for this
+interface the order topic should therefore be
+`vda5050/v3/{manufacturer}/{serialNumber}/order` (and likewise for the
+other topics). The specification also defines `instantActions` as
+fleet-control -> mobile-robot, while this prototype currently publishes it
+from the robot side. Do not connect this gateway to a live VDA 5050 master
+or claim v3 topic conformance until both gaps are fixed and tested.
 
 The MQTT client is pluggable: any object with ``connect``/``subscribe``/
 ``publish``/``loop_start``/``loop_stop``/``disconnect`` (the paho-mqtt
