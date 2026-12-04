@@ -14,6 +14,8 @@ authors:
   - family-names: "Bhogesara"
     given-names: "Ram"
     alias: "bhogesararam23"
+  - family-names: "Pandit"
+    given-names: "Bhavik"
 repository-code: "https://github.com/valtoryn/warehouse-robotics"
 license: Apache-2.0
 keywords:
