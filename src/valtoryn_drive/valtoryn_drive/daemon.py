@@ -1,10 +1,10 @@
 """Valtoryn drive daemon: owns the CAN bus and serves joint I/O.
 
-The daemon is the single owner of the CAN bus on a robot (ADR-014). It
-hosts one node per actuated joint — a :class:`VirtualCiA402Drive` on the
-virtual bus (HIL/sim) or a physical CiA 402 drive on socketcan — and
-exposes a JSON-lines TCP endpoint that the ros2_control hardware
-component uses as its backend.
+The daemon currently owns an in-process virtual CAN bus and one
+VirtualCiA402Drive per actuated joint. It exposes a JSON-lines TCP
+endpoint used by the ROS 2 hardware component and the software HIL
+runner. A physical SocketCAN/CiA 402 drive adapter is not implemented;
+non-virtual bus specifications are rejected explicitly.
 
 Endpoint protocol (one JSON object per line, TCP):
 
@@ -31,6 +31,7 @@ Every reply except heartbeat is::
 from __future__ import annotations
 
 import json
+import math
 import socket
 import threading
 import time
@@ -64,6 +65,12 @@ class DriveDaemon:
         control_period: float = 0.01,
         bitrate: int = 500_000,
     ) -> None:
+        if not (bus_spec == "virtual" or bus_spec.startswith("virtual:")):
+            raise RuntimeError(
+                "DriveDaemon currently supports virtual buses only. "
+                "The physical SocketCAN/CiA 402 drive adapter is not implemented; "
+                "do not connect real motors. See issue #18."
+            )
         self.bus = open_bus(bus_spec, bitrate=bitrate)
         self.control_period = control_period
         self._joints: dict[str, VirtualCiA402Drive] = {}
@@ -152,20 +159,42 @@ class DriveDaemon:
 
     # -- command application -----------------------------------------------------
     def apply_command(self, commands: dict[str, float]) -> None:
-        """Queue target velocities (rad/s) for the next control cycles."""
+        """Validate the whole batch before applying any joint targets."""
+        if not isinstance(commands, dict):
+            raise ValueError("'commands' must be a JSON object")
+
+        prepared: list[tuple[str, float, VirtualCiA402Drive]] = []
         with self._lock:
-            for name, vel in commands.items():
+            # Validate every joint/value before mutating any drive. In
+            # particular, NaN must not pass through min/max clamping and
+            # become a full-scale positive command.
+            for name, raw_velocity in commands.items():
+                if not isinstance(name, str):
+                    raise ValueError("joint names must be strings")
                 drive = self._joints.get(name)
                 if drive is None:
                     raise KeyError(f"unknown joint '{name}'")
-                drive.set_target_velocity(float(vel))
+                if isinstance(raw_velocity, bool) or not isinstance(raw_velocity, (int, float)):
+                    raise ValueError(f"velocity for '{name}' must be a finite JSON number")
+                try:
+                    velocity = float(raw_velocity)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise ValueError(
+                        f"velocity for '{name}' must be a finite JSON number"
+                    ) from exc
+                if not math.isfinite(velocity):
+                    raise ValueError(f"velocity for '{name}' must be finite")
+                prepared.append((name, velocity, drive))
+
+            for _name, velocity, drive in prepared:
+                drive.set_target_velocity(velocity)
+
             if self._enabled:
                 # Push an enable-state RPDO carrying the new setpoints so
                 # the drives see fresh commands immediately.
-                for name, vel in commands.items():
-                    drive = self._joints[name]
+                for _name, velocity, drive in prepared:
                     if drive.state == CiA402State.OPERATION_ENABLED:
-                        self._send_rpdo(drive, co.CW_ENABLE_OPERATION, vel)
+                        self._send_rpdo(drive, co.CW_ENABLE_OPERATION, velocity)
 
     # -- state snapshot -----------------------------------------------------------
     def snapshot(self) -> dict:
@@ -229,6 +258,8 @@ class DriveDaemon:
             msg = json.loads(line)
         except json.JSONDecodeError:
             return {"type": "error", "error": "invalid JSON"}
+        if not isinstance(msg, dict):
+            return {"type": "error", "error": "request must be a JSON object"}
         mtype = msg.get("type")
         try:
             if mtype == "command":

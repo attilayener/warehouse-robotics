@@ -7,10 +7,9 @@ Examples:
       --bus virtual --joint wheel_left:2 --joint wheel_right:3 \
       --listen 127.0.0.1:7700
 
-  # Physical bring-up (requires python-can and a configured CAN interface)
-  python -m valtoryn_drive.daemon_cli \
-      --bus socketcan:can0 --bitrate 500000 \
-      --joint wheel_left:2 --joint wheel_right:3
+  # Physical SocketCAN operation is not yet supported by DriveDaemon.
+  # A request for --bus socketcan:can0 is rejected rather than using a
+  # virtual drive model against a real CAN interface.
 """
 from __future__ import annotations
 
@@ -25,10 +24,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--bus",
         default="virtual",
-        help="bus spec: 'virtual[:name]' or 'socketcan:IFACE'",
+        help="virtual bus spec: 'virtual[:name]' (physical SocketCAN adapter is not implemented)",
     )
     parser.add_argument(
-        "--bitrate", type=int, default=500_000, help="CAN bitrate (socketcan)"
+        "--bitrate", type=int, default=500_000, help="reserved for a future physical CAN adapter; unused on virtual bus"
     )
     parser.add_argument(
         "--joint",

@@ -1,6 +1,9 @@
 # Product requirements — Valtoryn Warehouse Robotics platform
 
-> **Status:** Proposed requirements. Nothing described here is implemented.
+> **Status:** Product requirements and target scope. The requirements are not a claim that a complete product
+> exists: several software requirements have partial implementations, while mechanical modularity, physical
+> validation, safety certification, and production integrations remain open. Use
+> [IMPLEMENTATION_STATUS.md](../engineering/IMPLEMENTATION_STATUS.md) for requirement-adjacent delivery evidence.
 > **Basis:** audited research R01–R08 ([RESEARCH_AUDIT.md](../RESEARCH_AUDIT.md)); all requirements are proposals for owner approval.
 > **Evidence tags:** [FACT]/[CALC]/[EST]/[REC]/[UNRESOLVED] as defined in CONTRIBUTING.md; source citations use the research IDs.
 

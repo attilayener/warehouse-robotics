@@ -1,5 +1,7 @@
 # R01 — Robotics Ecosystem and Competitive Landscape
-> **Status:** Research document — proposed findings, nothing here is implemented.
+> **Status:** Historical research snapshot dated 2026-11-07. This document compares external ecosystems and records
+> recommendations at that date; it is not a current implementation report. Later software and simulation work is
+> tracked in [IMPLEMENTATION_STATUS.md](../engineering/IMPLEMENTATION_STATUS.md).
 > **Workstream:** R01 · **Last verified:** 2026-11-07 · **Evidence legend:** see below
 
 ## Evidence legend
@@ -10,7 +12,9 @@
 - **[REC]** Valtoryn recommendation or proposal (engineering judgement, not established fact)
 - **[UNRESOLVED]** could not be established; the text says what would resolve it
 
-All statements about Valtoryn are proposals. Nothing in the Valtoryn platform is implemented and no hardware exists or has been tested.
+Valtoryn statements in this research snapshot are recommendations, not evidence of implementation. The
+statement above reflects the research baseline on 2026-11-07 and has been superseded by subsequent software and
+simulation work. No physical hardware validation is claimed; see the current implementation-status document.
 
 ---
 

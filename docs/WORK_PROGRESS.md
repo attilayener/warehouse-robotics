@@ -1,7 +1,9 @@
-# Work progress — Phase 1 decision gates & Phase 2 implementation
+# Engineering work log — Valtoryn Warehouse Robotics
+
+> **Reading note:** this is a chronological engineering log. Older sections are snapshots from the date they were written; their statements about “remaining” or “not implemented” work may be superseded by later entries. For the current baseline, use [IMPLEMENTATION_STATUS.md](engineering/IMPLEMENTATION_STATUS.md) and [DEVELOPMENT_ROADMAP.md](engineering/DEVELOPMENT_ROADMAP.md).
 
 > Persistent checkpoint for multi-session work. Update after each completed milestone.
-> Last updated: 2026-12-02.
+> Last updated: 2026-12-03.
 
 ## Phase 4 closure work — charging model + state persistence (2026-12-02)
 
@@ -839,3 +841,12 @@ Thresholds stay an input (VS-1).
 **Still open for E4:** the pilot execution and its data, F-dimension
 thresholds from that data, and the safety-case reference that makes any
 deployment claim permissible.
+
+
+## 2026-12-03 — Current state reconciliation
+
+The current default-branch baseline includes ROS 2 Jazzy/Gazebo Harmonic multi-robot simulation, the ROS fleet bridge, HTTP API hardening and optional JSON persistence, VDA 5050 v3 MQTT gateway software, Phase 5 drive/safety software groundwork, and Phase 6 variant/identity/E3/E4 tooling. The latest recorded push CI run is [47046295023](https://github.com/valtoryn/warehouse-robotics/actions/runs/47046295023); all three jobs passed.
+
+The authoritative component matrix is now [docs/engineering/IMPLEMENTATION_STATUS.md](engineering/IMPLEMENTATION_STATUS.md). The key physical caveat is explicit: the C++ ROS hardware plugin has a TCP daemon client, but the Python drive daemon currently instantiates virtual drives only. SocketCAN receive/dispatch and a physical CiA 402 drive adapter are not complete. The daemon rejects SocketCAN rather than implying physical readiness. Physical CAN, IMU, safety-channel, E3 and E4 evidence remains tracked by issues #18–#23.
+
+This checkpoint supersedes earlier statements in the chronology that described multi-robot Gazebo bring-up, HTTP hardening, or the VDA MQTT gateway as future work.

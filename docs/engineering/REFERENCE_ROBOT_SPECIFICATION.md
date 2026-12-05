@@ -1,6 +1,6 @@
 # Reference robot specification — modular differential-drive AMR
 
-> **Status:** Proposed specification. **No hardware exists, nothing is selected finally, nothing is tested.**
+> **Status:** Proposed physical reference-robot specification. No physical vehicle has been commissioned, final suppliers/parts are not selected, and no physical performance data exists. The repository does contain software and simulation implementations; those do not establish physical dimensions or performance.
 > This document defines *what must be decided and how it will be sized*, using only sourced, calculated or
 > explicitly estimated values. It is not a bill of materials and not a performance guarantee.
 > **Method:** sizing follows the R03 §10 methodology (formulas 1–14) and the R03 §16 parameter table; component
@@ -118,8 +118,9 @@ layer (RESEARCH_AUDIT, R08).
 ## 6. Compute
 
 - Primary candidate: NVIDIA Jetson Orin NX/Nano class (100/40 TOPS, 10–25 W/7–15 W, CAN, GbE, CSI)
-  [FACT R03-S19]; gated on Ubuntu 26.04 BSP (Gate A) and Isaac ROS 5.0 Lyrical/JetPack 7.2 pairing
-  [FACT R03-S20, R03-S21].
+  [FACT R03-S19]. The maintained software baseline is ROS 2 Jazzy on Ubuntu 24.04; the final compute board,
+  JetPack release, carrier, thermal design and supplier configuration remain to be selected and verified
+  against Gate A / ADR-013. Do not treat the candidate shortlist as a procurement decision.
 - Auxiliary: Raspberry Pi 5 class for gateway/diagnostics [FACT R03-S22]; MCU (STM32 class) for hard-RT
   motor/brake/watchdog loops [FACT R03-S24, REC].
 - Power/thermal: wide-input industrial compute preferred over Pi 5 for in-chassis main compute (0–70 °C limit)

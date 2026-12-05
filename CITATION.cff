@@ -3,12 +3,19 @@ message: "If you use this project or its research documents, please cite it as b
 title: "Valtoryn Warehouse Robotics"
 type: software
 abstract: >-
-  An open-source effort to build a modular autonomous warehouse robotics platform.
-  The project is in an early research and architecture phase; no software is implemented yet.
+  An open engineering project for a modular autonomous warehouse robotics
+  platform. The repository contains ROS 2 software, configuration and
+  generation tooling, Gazebo Harmonic/Nav2 simulation, a facility and fleet
+  coordination layer, order API and VDA 5050 v3 gateway prototypes, and
+  drive-layer development software. Current evidence is software build and
+  simulation; no physical robot validation, safety certification, or
+  production deployment is claimed.
 authors:
   - family-names: "Bhogesara"
     given-names: "Ram"
     alias: "bhogesararam23"
+  - family-names: "Pandit"
+    given-names: "Bhavik"
 repository-code: "https://github.com/valtoryn/warehouse-robotics"
 license: Apache-2.0
 keywords:
@@ -17,3 +24,5 @@ keywords:
   - autonomous mobile robots
   - modular robotics
   - ROS 2
+  - Gazebo
+  - fleet coordination
