@@ -31,6 +31,9 @@ jobs:
       - name: E3 campaign manifest template
         run: python tools/e3_campaign.py config/e3/campaign-template.yaml --validate-only
 
+      - name: E4 readiness record template
+        run: python tools/site_pilot_readiness.py config/e4/site-pilot-template.yaml --validate-only
+
       - name: ROS interface and BT XML static checks
         run: python tools/check_interfaces.py
 
