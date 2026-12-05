@@ -69,9 +69,98 @@ class AllanVarianceTests(unittest.TestCase):
         rows = [{"timestamp": i * 0.01, "ax": 0.0, "ay": 0.0} for i in range(500)]
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "imu.json"
-            p.write_text(json.dumps(rows))
+            p.write_text(json.dumps(rows), encoding="utf-8")
             report = av.analyse(p)
         self.assertEqual(set(report["channels"]), {"ax", "ay"})
+
+    def test_non_object_json_row_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "bad.json"
+            p.write_text(json.dumps([5]), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "row 1"):
+                av.analyse(p)
+
+    def test_non_finite_values_rejected_in_loader_and_helpers(self):
+        # NaN compares False against every bound, so without explicit checks
+        # non-finite timestamps or channels slip through check_uniform and
+        # poison the Allan curve.
+        with tempfile.TemporaryDirectory() as td:
+            p_nan_t = Path(td) / "nan_t.csv"
+            rows = [{"t": i * 0.01, "gx": 0.0} for i in range(20)]
+            rows[5]["t"] = "nan"
+            self._write_csv(rows, p_nan_t)
+            with self.assertRaisesRegex(ValueError, "row 6"):
+                av.analyse(p_nan_t)
+
+            p_inf_ch = Path(td) / "inf_ch.json"
+            jrows = [{"t": i * 0.01, "gx": 0.0} for i in range(20)]
+            jrows[3]["gx"] = float("inf")
+            p_inf_ch.write_text(json.dumps(jrows), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "row 4"):
+                av.analyse(p_inf_ch)
+
+        with self.assertRaises(ValueError):
+            av.check_uniform([0.0, float("nan"), 0.02])
+        with self.assertRaises(ValueError):
+            av.allan_deviation([0.0] * 15 + [float("nan")], 0.01)
+        with self.assertRaises(ValueError):
+            av.allan_deviation([0.0] * 16, 0.0)
+
+    def test_boolean_and_ragged_inputs_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            p_bool = Path(td) / "bool.json"
+            rows = [{"t": i * 0.01, "gx": 0.0} for i in range(20)]
+            rows[2]["gx"] = True
+            p_bool.write_text(json.dumps(rows), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "row 3"):
+                av.analyse(p_bool)
+
+            p_missing_ch = Path(td) / "missing_ch.json"
+            rows2 = [{"t": i * 0.01, "gx": 0.0} for i in range(20)]
+            del rows2[4]["gx"]
+            p_missing_ch.write_text(json.dumps(rows2), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "row 5"):
+                av.analyse(p_missing_ch)
+
+            p_ragged = Path(td) / "ragged.csv"
+            lines = ["t,gx"] + [f"{i * 0.01},0.0" for i in range(20)]
+            lines[6] = "0.05,0.0,99.0"
+            p_ragged.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "row 6"):
+                av.analyse(p_ragged)
+
+            p_dup = Path(td) / "dup.csv"
+            p_dup.write_text("t,T,gx\n0.0,0.0,0.1\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "duplicate column"):
+                av.analyse(p_dup)
+
+    def test_zero_and_decreasing_timestamps_rejected(self):
+        with self.assertRaises(ValueError):
+            av.check_uniform([1.0, 1.0, 1.0])
+        with self.assertRaises(ValueError):
+            av.check_uniform([0.0, 0.02, 0.01, 0.03])
+
+    def test_cli_out_creates_parent_and_rejects_bad_input(self):
+        def _reject_constant(value: str):
+            raise ValueError(f"non-JSON constant in report: {value}")
+
+        rows = [{"t": i * 0.01, "gx": 0.01 * ((i % 3) - 1)} for i in range(32)]
+        with tempfile.TemporaryDirectory() as td:
+            inp = Path(td) / "imu.csv"
+            self._write_csv(rows, inp)
+            out = Path(td) / "nested" / "allan.json"
+            rc = av.main([str(inp), "--out", str(out)])
+            self.assertEqual(rc, 0)
+            report = json.loads(
+                out.read_text(encoding="utf-8"), parse_constant=_reject_constant
+            )
+            self.assertEqual(report["samples"], 32)
+            self.assertIn("gx", report["channels"])
+
+            bad = Path(td) / "bad.json"
+            bad.write_text("{}", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                av.main([str(bad)])
 
 
 class UmbmarkTests(unittest.TestCase):
