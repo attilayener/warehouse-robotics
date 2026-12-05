@@ -102,12 +102,30 @@ class ManifestValidationTest(unittest.TestCase):
         errors = ec._semantic_errors(manifest)
         self.assertTrue(any("duplicate condition id" in e for e in errors), errors)
 
-    def test_missing_payload_and_floor_spread_is_reported(self):
+    def test_single_payload_and_floor_is_a_warning_not_an_error(self):
         manifest = copy.deepcopy(ec.load_manifest(TEMPLATE))
         manifest["conditions"] = manifest["conditions"][:1]
-        errors = ec._semantic_errors(manifest)
-        self.assertTrue(any("two payload levels" in e for e in errors), errors)
-        self.assertTrue(any("two floor types" in e for e in errors), errors)
+        self.assertEqual(ec._semantic_errors(manifest), [])
+        self.assertEqual(ec.validate_manifest(manifest), [])
+        warnings = ec.manifest_warnings(manifest)
+        self.assertTrue(any("single payload level" in w for w in warnings), warnings)
+        self.assertTrue(any("single floor type" in w for w in warnings), warnings)
+
+    def test_multi_floor_campaign_has_no_warnings(self):
+        self.assertEqual(ec.manifest_warnings(ec.load_manifest(TEMPLATE)), [])
+
+    def test_single_condition_campaign_is_accepted_by_the_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = _manifest(Path(tmp))
+            manifest["conditions"] = manifest["conditions"][:1]
+            path = Path(tmp) / "manifest.yaml"
+            path.write_text(yaml.safe_dump(manifest), encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = ec.main([str(path), "--validate-only"])
+            self.assertEqual(code, 0, buf.getvalue())
+            self.assertIn("WARNING:", buf.getvalue())
+            self.assertIn("valid manifest", buf.getvalue())
 
     def test_validate_only_cli(self):
         buf = io.StringIO()

@@ -124,16 +124,34 @@ def _semantic_errors(manifest: dict) -> list[str]:
                 errors.append(f"{cid}: log {path!r} is listed twice")
             run_paths.add(path)
 
-    if len(payloads) < 2:
-        errors.append("manifest must span at least two payload levels (F9)")
-    if len(floors) < 2:
-        errors.append("manifest must span at least two floor types (F18/F4)")
     if not manifest.get("ground_truth", {}).get("reference"):
         errors.append("ground_truth.reference is required (VS-2)")
     return errors
 
 
+def _semantic_warnings(manifest: dict) -> list[str]:
+    """Conditions that narrow the validated domain but do not invalidate it."""
+    warnings: list[str] = []
+    conditions = manifest.get("conditions")
+    if not isinstance(conditions, list) or not conditions:
+        return warnings
+    payloads = {c.get("payload_kg") for c in conditions if isinstance(c, dict)}
+    floors = {str(c.get("floor")) for c in conditions if isinstance(c, dict)}
+    if len(payloads) < 2:
+        warnings.append(
+            "campaign uses a single payload level: F9 payload sensitivity cannot be "
+            "estimated, so the validated domain covers only that payload"
+        )
+    if len(floors) < 2:
+        warnings.append(
+            "campaign uses a single floor type: per-floor comparison (F18/F4) is not "
+            "available, so the validated domain covers only that floor"
+        )
+    return warnings
+
+
 def validate_manifest(manifest: dict) -> list[str]:
+    """Errors that make a manifest invalid; see manifest_warnings for narrowing."""
     errors: list[str] = []
     try:
         import jsonschema
@@ -147,6 +165,11 @@ def validate_manifest(manifest: dict) -> list[str]:
             errors.append(f"schema: {path}: {err.message}")
     errors += _semantic_errors(manifest)
     return errors
+
+
+def manifest_warnings(manifest: dict) -> list[str]:
+    """Valid but narrow: printed, never treated as an error."""
+    return _semantic_warnings(manifest)
 
 
 def _sha256(path: Path) -> str:
@@ -393,6 +416,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     manifest = load_manifest(args.manifest)
+    warnings = manifest_warnings(manifest)
+    for warning in warnings:
+        print("WARNING:", warning)
     errors = validate_manifest(manifest)
     if errors:
         for err in errors:
