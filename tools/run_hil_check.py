@@ -127,6 +127,9 @@ def run_hil_check(config_path: Path, verbose: bool = True) -> dict:
     deadline = time.monotonic() + 3.0
     while daemon._listener is None and time.monotonic() < deadline:
         time.sleep(0.01)
+    if daemon._listener is None:
+        daemon.stop()
+        raise RuntimeError("drive daemon TCP endpoint did not start within 3 s")
     port = daemon._listener.getsockname()[1]
     client = DaemonClient("127.0.0.1", port)
 
@@ -179,6 +182,11 @@ def run_hil_check(config_path: Path, verbose: bool = True) -> dict:
             # step response a real transient, not a tracking error.
             settling = t - segment_start >= 0.4
             ul, ur = sim.inverse_kinematics(v_cmd, w_cmd)
+            # Compare against the setpoint the wheels can actually achieve:
+            # inverse kinematics clamps to the configured limits, so for a
+            # config whose limits are below the profile the raw command is
+            # not a reachable reference and would show a false failure.
+            v_ref, w_ref = sim.forward_kinematics(ul, ur)
             client.rpc({
                 "type": "command",
                 "commands": {
@@ -208,7 +216,7 @@ def run_hil_check(config_path: Path, verbose: bool = True) -> dict:
                 sim.pose.theta = math.atan2(
                     math.sin(th_next), math.cos(th_next)
                 )
-            err = max(abs(v_meas - v_cmd), abs(w_meas - w_cmd))
+            err = max(abs(v_meas - v_ref), abs(w_meas - w_ref))
             if settling and (v_cmd != 0.0 or w_cmd != 0.0):
                 max_vel_err = max(max_vel_err, err)
 

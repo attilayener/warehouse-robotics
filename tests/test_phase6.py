@@ -30,6 +30,11 @@ CONFIG_V1 = ROOT / "config" / "robots" / "ref-amr-diff-v1.yaml"
 CONFIG_V2 = ROOT / "config" / "robots" / "ref-amr-diff-v2.yaml"
 
 
+def _reject_constant(value: str):
+    """json.loads hook: a strict JSON report must contain no NaN/Infinity."""
+    raise ValueError(f"non-JSON constant in report: {value}")
+
+
 def _manifests(config_path: Path) -> dict:
     cfg = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     return {
@@ -218,6 +223,44 @@ class TestEvalRun(unittest.TestCase):
         self.assertIn("concrete", report["overall"]["per_floor"])
         self.assertIn("asphalt", report["overall"]["per_floor"])
 
+    def test_missing_pose_reports_null_not_nan(self):
+        # A log without ground-truth pose cannot yield position metrics; the
+        # report must stay strict JSON rather than emitting NaN.
+        path = self._write_log([{"t": 0.0}])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            eval_run.main([str(path), "--evidence", "E3"])
+        report = json.loads(buf.getvalue(), parse_constant=_reject_constant)
+        self.assertIsNone(report["overall"]["position_rmse_m"])
+        self.assertEqual(report["overall"]["samples"], 1)
+
+    def test_non_object_log_line_is_rejected(self):
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".jsonl", delete=False, encoding="utf-8"
+        ) as f:
+            f.write("5\n")
+        with self.assertRaises(SystemExit):
+            eval_run.main([f.name, "--evidence", "E3"])
+
+    def test_non_numeric_payload_is_rejected(self):
+        path = self._write_log([{"t": 0, "payload_kg": "heavy"}])
+        with self.assertRaises(SystemExit):
+            eval_run.main([str(path), "--evidence", "E3"])
+
+    def test_out_creates_parent_directory(self):
+        path = self._write_log([
+            {"t": 0, "gt_x": 0.0, "gt_y": 0.0, "est_x": 0.0, "est_y": 0.0}
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "nested" / "metrics.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                eval_run.main([str(path), "--evidence", "E3", "--out", str(out)])
+            report = json.loads(
+                out.read_text(encoding="utf-8"), parse_constant=_reject_constant
+            )
+            self.assertEqual(report["evidence"], "E3")
+            self.assertEqual(report["overall"]["position_rmse_m"], 0.0)
+
 
 def _write_jsonl(rows: list[dict]) -> Path:
     f = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8")
@@ -339,6 +382,30 @@ class TestE4SitePilot(unittest.TestCase):
         self.assertTrue(report["claim_allowed"])
         self.assertEqual(report["verdict"], "insufficient_data")
         self.assertTrue(any("two repeats" in r for r in report["verdict_reasons"]))
+
+    def test_non_object_record_is_rejected(self):
+        path = _write_jsonl([5])
+        with self.assertRaises(SystemExit):
+            site_pilot_eval.load_jsonl(str(path))
+
+    def test_non_finite_duration_is_rejected(self):
+        # NaN parses as JSON in Python and compares False against every bound,
+        # so without an explicit check it slips through the fail-closed gate
+        # and poisons every KPI mean and interval.
+        path = _write_jsonl([{"task_id": "t", "source": "site",
+                              "duration_s": float("nan"), "success": True}])
+        with self.assertRaises(SystemExit):
+            site_pilot_eval.load_jsonl(str(path))
+
+    def test_evaluate_refuses_non_finite_without_loader(self):
+        site = [{"task_id": "t", "source": "site", "duration_s": float("nan"),
+                 "success": True}]
+        sim = [{"task_id": "t", "source": "sim", "duration_s": 1.0,
+                "success": True}]
+        report = site_pilot_eval.evaluate(site, sim, evidence="E4", safety_case="SC-001")
+        self.assertFalse(report["claim_allowed"])
+        self.assertNotIn("kpis", report)
+        self.assertTrue(any("non-finite" in b for b in report["claim_blockers"]))
 
     def test_invalid_run_index_rejected(self):
         for bad_run in (-1, 1.5, "0"):

@@ -86,6 +86,10 @@ def load_jsonl(path: str) -> list[dict]:
             record = json.loads(line)
         except json.JSONDecodeError as exc:
             raise SystemExit(f"line {i}: invalid JSON: {exc}")
+        if not isinstance(record, dict):
+            raise SystemExit(
+                f"line {i}: expected a JSON object, got {type(record).__name__}"
+            )
         missing = [k for k in REQUIRED_FIELDS if k not in record]
         if missing:
             raise SystemExit(f"line {i}: missing field(s): {', '.join(missing)}")
@@ -95,6 +99,8 @@ def load_jsonl(path: str) -> list[dict]:
             record["duration_s"] = float(record["duration_s"])
         except (TypeError, ValueError):
             raise SystemExit(f"line {i}: duration_s must be a number")
+        if not math.isfinite(record["duration_s"]):
+            raise SystemExit(f"line {i}: duration_s must be finite")
         if record["duration_s"] < 0:
             raise SystemExit(f"line {i}: duration_s must not be negative")
         if not isinstance(record["success"], bool):
@@ -109,6 +115,8 @@ def load_jsonl(path: str) -> list[dict]:
                     record[key] = float(record[key])
                 except (TypeError, ValueError):
                     raise SystemExit(f"line {i}: {key} must be a number")
+                if not math.isfinite(record[key]):
+                    raise SystemExit(f"line {i}: {key} must be finite")
                 if record[key] < 0:
                     raise SystemExit(f"line {i}: {key} must not be negative")
         records.append(record)
@@ -243,6 +251,24 @@ def check_claim(
     problems.extend(mislabelled(site, SITE_SOURCES, "site"))
     problems.extend(mislabelled(sim, SIM_SOURCES, "simulation"))
 
+    # ``evaluate`` is also callable directly, without the loader's validation.
+    # NaN passes every comparison test, so a non-finite sample would silently
+    # poison the KPI means and intervals; refuse it here as well.
+    for records, slot in ((site, "site"), (sim, "simulation")):
+        for r in records:
+            bad = [
+                key
+                for key in ("duration_s", "wait_s", "deadlocks")
+                if isinstance(r.get(key), (int, float))
+                and not isinstance(r.get(key), bool)
+                and not math.isfinite(r[key])
+            ]
+            if bad:
+                problems.append(
+                    f"{slot} log record {r['task_id']!r} has non-finite "
+                    f"field(s): {', '.join(bad)}"
+                )
+
     duplicates = []
     for records in (site, sim):
         counts: dict[tuple[str, str], int] = defaultdict(int)
@@ -351,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
         evidence=args.evidence,
         safety_case=args.safety_case,
     )
-    text = json.dumps(report, indent=2)
+    text = json.dumps(report, indent=2, allow_nan=False)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text + "\n", encoding="utf-8")

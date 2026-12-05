@@ -49,6 +49,15 @@ jobs:
       - name: Differential kinematics simulation test
         run: python tools/simulate_kinematics.py config/robots/ref-amr-diff-v1.yaml
 
+      - name: Validation pipeline end-to-end (synthetic E1 logs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for profile in drift payload floor; do
+            python tools/gen_validation_log.py --profile "$profile" --evidence E1 \
+              | python tools/eval_run.py - --evidence E1 --out "/tmp/metrics_$profile.json"
+          done
+
       - name: Offline unit tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
 

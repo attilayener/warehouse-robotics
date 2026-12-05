@@ -19,8 +19,13 @@ Metrics emitted (all labelled with the caller-supplied evidence level):
     yaw_rmse_rad / yaw_max_rad         heading error
     vel_rmse_mps / vel_max_mps         commanded-vs-actual linear velocity error
     wvel_rmse_rads / wvel_max_rads     commanded-vs-actual angular velocity error
-    payload_sensitivity                d(position_rmse)/d(payload) via least squares
-    per_floor / per_payload_bin        the same core metrics grouped by label
+    payload_sensitivity_m_per_kg       d(position_rmse)/d(payload) via least squares
+    per_floor / payload_bins           the same core metrics grouped by label
+
+A metric that cannot be computed from the log (for example position error
+when the log carries no ground-truth pose) is emitted as ``null`` rather than
+``NaN``, so the report is always strict, parseable JSON. A log line that is
+not a JSON object is rejected with the line number.
 
 Evidence labelling is mandatory: ``--evidence`` must be one of E0..E4 and is
 copied verbatim into the output. Simulation logs (E0/E1) can never be cited
@@ -29,7 +34,7 @@ as physical validation — the label travels with the numbers.
 Usage::
 
     python tools/eval_run.py run.jsonl --evidence E3 --out metrics.json
-    python tools/gen_validation_log.py ... | python tools/eval_run.py - --evidence E2
+    cat run.jsonl | python tools/eval_run.py - --evidence E2
 """
 
 from __future__ import annotations
@@ -60,6 +65,11 @@ def _max(xs: list[float]) -> float:
     return max(xs) if xs else float("nan")
 
 
+def _num(x: float) -> float | None:
+    """A metric as strict-JSON data: non-finite values become ``null``."""
+    return x if math.isfinite(x) else None
+
+
 def _core_metrics(samples: list[dict]) -> dict:
     """Scalar error metrics for a set of samples (no groupings)."""
     pos_err, yaw_err, vel_err, wvel_err = [], [], [], []
@@ -76,14 +86,14 @@ def _core_metrics(samples: list[dict]) -> dict:
 
     return {
         "samples": len(samples),
-        "position_rmse_m": _rmse(pos_err),
-        "position_max_m": _max(pos_err),
-        "yaw_rmse_rad": _rmse(yaw_err),
-        "yaw_max_rad": _max(yaw_err),
-        "vel_rmse_mps": _rmse(vel_err),
-        "vel_max_mps": _max(vel_err),
-        "wvel_rmse_rads": _rmse(wvel_err),
-        "wvel_max_rads": _max(wvel_err),
+        "position_rmse_m": _num(_rmse(pos_err)),
+        "position_max_m": _num(_max(pos_err)),
+        "yaw_rmse_rad": _num(_rmse(yaw_err)),
+        "yaw_max_rad": _num(_max(yaw_err)),
+        "vel_rmse_mps": _num(_rmse(vel_err)),
+        "vel_max_mps": _num(_max(vel_err)),
+        "wvel_rmse_rads": _num(_rmse(wvel_err)),
+        "wvel_max_rads": _num(_max(wvel_err)),
     }
 
 
@@ -112,9 +122,12 @@ def _metrics(samples: list[dict]) -> dict:
         n = len(pairs)
         mx, my = _mean(xs), _mean(ys)
         denom = sum((x - mx) ** 2 for x in xs)
-        out["payload_sensitivity_m_per_kg"] = (
-            sum((x - mx) * (y - my) for x, y in pairs) / denom if denom else float("nan")
+        slope = (
+            sum((x - mx) * (y - my) for x, y in pairs) / denom
+            if denom
+            else float("nan")
         )
+        out["payload_sensitivity_m_per_kg"] = _num(slope)
         out["payload_bins"] = {
             str(k): _core_metrics(v)["position_rmse_m"]
             for k, v in sorted(pos_by_payload.items())
@@ -135,9 +148,19 @@ def load_jsonl(path: str) -> list[dict]:
         if not line:
             continue
         try:
-            samples.append(json.loads(line))
+            record = json.loads(line)
         except json.JSONDecodeError as exc:
             raise SystemExit(f"line {i}: invalid JSON: {exc}")
+        if not isinstance(record, dict):
+            raise SystemExit(
+                f"line {i}: expected a JSON object, got {type(record).__name__}"
+            )
+        if "payload_kg" in record:
+            try:
+                record["payload_kg"] = float(record["payload_kg"])
+            except (TypeError, ValueError):
+                raise SystemExit(f"line {i}: payload_kg must be a number")
+        samples.append(record)
     return samples
 
 
@@ -152,6 +175,13 @@ def main(argv: list[str] | None = None) -> int:
     samples = load_jsonl(args.log)
     if not samples:
         raise SystemExit("empty log")
+    synthetic = sum(1 for s in samples if s.get("synthetic") is True)
+    if synthetic and args.evidence not in ("E0", "E1"):
+        raise SystemExit(
+            f"{synthetic} synthetic record(s) in {args.log}: generated logs are "
+            f"E0/E1 tooling fixtures and cannot be labelled {args.evidence}"
+            " (see tools/gen_validation_log.py)"
+        )
     report = {
         "tool": "eval_run",
         "evidence": args.evidence,
@@ -161,8 +191,9 @@ def main(argv: list[str] | None = None) -> int:
         ),
         "overall": _metrics(samples),
     }
-    text = json.dumps(report, indent=2)
+    text = json.dumps(report, indent=2, allow_nan=False)
     if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text + "\n", encoding="utf-8")
         print(f"wrote {args.out}")
     else:
