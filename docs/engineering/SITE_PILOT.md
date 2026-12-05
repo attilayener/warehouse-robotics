@@ -69,7 +69,8 @@ slot.
    validated domain that any later claim may cite. Data outside the domain is not E4.
 3. **Repeats.** Run each mission enough times for an interval to be meaningful, logging each
    execution as its own `run` index; the repeat count is VS-1 and is set from measured spread, not
-   assumed here. A single run per task cannot establish a paired comparison.
+   assumed here (see the [E3 threshold protocol](E3_THRESHOLD_PROTOCOL.md#5-repeat-count-n)). A
+   single run per task cannot establish a paired comparison.
 4. **Replay the site traffic.** Site observation data (people/vehicle speeds, routes) parameterises
    the simulation run so the comparison is not site-versus-empty-warehouse (F17).
 5. **Capture, do not curate.** Every mission is logged, including failures and aborts; the tool
@@ -94,8 +95,9 @@ slot.
 | Deadlock events | `deadlocks` | Site vs simulation rate |
 
 Each KPI is reported with n, mean, sample standard deviation and a 95% interval. Intervals are
-descriptive: the acceptance thresholds are set from measured data (VS-1) and passed in by the
-reviewer — the tool never invents a tolerance.
+descriptive: the acceptance thresholds are set from measured data (VS-1; proposed limits and the
+confirmation rule are in the [E3 threshold protocol](E3_THRESHOLD_PROTOCOL.md#8-proposed-e4-site-pilot-acceptance-limits))
+and passed in by the reviewer — the tool never invents a tolerance.
 
 Usage once a pilot has produced logs:
 
@@ -126,6 +128,7 @@ its safety-case reference, F-dimension thresholds for the validated domain are r
 domain bounds are written into the validation record. Until then Phase 6 remains open and no
 site, safety or deployment claim is made anywhere in the documentation.
 
-Open items: VS-1 (repeat count and tolerance bands), VS-2 (ground-truth method), VS-3 (ISO
+Open items: VS-1 (repeat count and tolerance bands — proposed protocol in the
+[E3 threshold protocol](E3_THRESHOLD_PROTOCOL.md)), VS-2 (ground-truth method), VS-3 (ISO
 3691-4 licensed verification requirements), site selection and agreement (SP-3), and charger
 contention / multi-robot throughput at site scale beyond the single-host benchmark.
