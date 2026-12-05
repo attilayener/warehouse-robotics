@@ -28,6 +28,9 @@ jobs:
       - name: F-dimension threshold registry
         run: python tools/check_thresholds.py
 
+      - name: E3 campaign manifest template
+        run: python tools/e3_campaign.py config/e3/campaign-template.yaml --validate-only
+
       - name: ROS interface and BT XML static checks
         run: python tools/check_interfaces.py
 
