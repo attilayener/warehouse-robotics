@@ -80,6 +80,7 @@ The E0–E4 engineering evidence ladder and L0–L4 safety evidence ladder are s
 - [Development roadmap](DEVELOPMENT_ROADMAP.md)
 - [Validation strategy](VALIDATION_STRATEGY.md)
 - [Site pilot protocol](SITE_PILOT.md)
+- [E3 threshold protocol (VS-1)](E3_THRESHOLD_PROTOCOL.md)
 - [Hardware abstraction](../architecture/HARDWARE_ABSTRACTION.md)
 - [Facility and fleet layer](../architecture/FACILITY_AND_FLEET_LAYER.md)
 - [Work progress log](../WORK_PROGRESS.md)

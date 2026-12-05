@@ -69,7 +69,7 @@ Sequenced per R05 §5.9 and F-dimensions:
 
 | ID | Item |
 |---|---|
-| VS-1 | N (repeat count) and tolerance bands per scenario — set from measured hardware spread |
+| VS-1 | N (repeat count) and tolerance bands per scenario — set from measured hardware spread. Proposed protocol (no measured results yet): [E3 threshold protocol](E3_THRESHOLD_PROTOCOL.md) |
 | VS-2 | Ground-truth method selection (motion capture vs surveyed) per test site |
 | VS-3 | ISO 3691-4:2023 verification requirements — licensed standard needed (A-5) |
 | VS-4 | Trailer/towing hazard analysis for tugger variants (A-6) |
