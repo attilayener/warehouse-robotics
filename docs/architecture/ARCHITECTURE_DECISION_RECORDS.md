@@ -388,10 +388,21 @@ bring-up exposes protocol gaps; CAN-FD vendor protocols are supported only as pe
 **Consequences.**
 - One protocol implementation, fully unit-testable offline (codec + virtual drive + virtual bus).
 - HIL rig reuses the identical daemon + endpoint with a virtual bus — true interface parity.
-- Physical CAN bench validation is hardware-gated (issue filed); the C++ client fails closed on
-  daemon disconnect.
+- Segmented SDO (objects larger than 4 bytes) is implemented in both directions, so device
+  identity/vendor objects can be read and written like a real master does.
+- On a real bus the daemon is the CiA 402 *master* (`valtoryn_drive.master`): SDO client, RPDO1
+  producer, TPDO1/TPDO2 consumer, heartbeat consumer and node-guard watchdog. The enable sequence
+  waits for the statusword to confirm each transition instead of assuming it.
+- PDO mapping, scaling and liveness deadlines are per-drive configuration
+  (`config/drives/*.yaml`, `valtoryn_drive.eds`), not protocol constants, because they come from
+  each drive's EDS. Defaults reproduce the Valtoryn layout so an unconfigured daemon is unchanged.
+- Physical CAN bench validation is hardware-gated (issue #18); the C++ client fails closed on
+  daemon disconnect. The procedure and harness are in
+  [CAN bench validation](../engineering/CAN_BENCH_VALIDATION.md).
 - CiA 402 conformance must still be verified per drive model (optional-function variance, R03-S48);
-  per-drive conformance records belong in the parameter registry.
+  per-drive conformance records belong in the parameter registry, and the bench tool emits them.
 
-**Unresolved.** SocketCAN bitrate/arbitration per drive EDS; PDO layout per drive model; heartbeat
-and node-guarding timeouts tuned at bench bring-up.
+**Unresolved (hardware bring-up only).** SocketCAN bitrate/arbitration per drive EDS; the actual
+PDO layout of the selected drive; heartbeat and node-guarding timeouts measured at the bench. None
+of these can be settled from a development host — the mapping file ships as `[REC]`/`[UNRESOLVED]`
+placeholders for that reason.

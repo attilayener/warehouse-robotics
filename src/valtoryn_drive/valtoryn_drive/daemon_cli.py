@@ -7,9 +7,16 @@ Examples:
       --bus virtual --joint wheel_left:2 --joint wheel_right:3 \
       --listen 127.0.0.1:7700
 
-  # Physical SocketCAN operation is not yet supported by DriveDaemon.
-  # A request for --bus socketcan:can0 is rejected rather than using a
-  # virtual drive model against a real CAN interface.
+  # Physical bring-up (requires python-can, a configured CAN interface, and a
+  # filled-in EDS mapping). Implemented but not yet run against a real drive:
+  # see docs/engineering/CAN_BENCH_VALIDATION.md.
+  python -m valtoryn_drive.daemon_cli \
+      --bus socketcan:can0 --bitrate 500000 \
+      --eds config/drives/ref-amr-diff-v1.yaml
+
+On ``socketcan`` the daemon is the CiA 402 master of the real drives: joint
+names, node ids, PDO mapping and heartbeat/node-guard deadlines come from the
+``--eds`` file. On ``virtual`` it keeps hosting simulated slave drives.
 """
 from __future__ import annotations
 
@@ -17,6 +24,7 @@ import argparse
 import sys
 
 from .daemon import DriveDaemon
+from .eds import load_eds_file
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -40,17 +48,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--period", type=float, default=0.01, help="control period, seconds"
     )
+    parser.add_argument(
+        "--eds",
+        default=None,
+        help="per-drive EDS mapping file (PDO layout, scaling, heartbeat/guard)",
+    )
     args = parser.parse_args(argv)
 
-    if not args.joint:
-        parser.error("at least one --joint NAME:NODE_ID is required")
+    eds = load_eds_file(args.eds) if args.eds else None
+    if not args.joint and not eds:
+        parser.error("at least one --joint NAME:NODE_ID or an --eds file is required")
 
-    joints = DriveDaemon.parse_joints(args.joint)
+    joints = DriveDaemon.parse_joints(args.joint) if args.joint else None
     daemon = DriveDaemon(
         bus_spec=args.bus,
         joints=joints,
         control_period=args.period,
         bitrate=args.bitrate,
+        eds=eds,
     )
     daemon.start_control_loop()
     host, _, port = args.listen.rpartition(":")
