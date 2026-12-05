@@ -175,6 +175,13 @@ def main(argv: list[str] | None = None) -> int:
     samples = load_jsonl(args.log)
     if not samples:
         raise SystemExit("empty log")
+    synthetic = sum(1 for s in samples if s.get("synthetic") is True)
+    if synthetic and args.evidence not in ("E0", "E1"):
+        raise SystemExit(
+            f"{synthetic} synthetic record(s) in {args.log}: generated logs are "
+            f"E0/E1 tooling fixtures and cannot be labelled {args.evidence}"
+            " (see tools/gen_validation_log.py)"
+        )
     report = {
         "tool": "eval_run",
         "evidence": args.evidence,
