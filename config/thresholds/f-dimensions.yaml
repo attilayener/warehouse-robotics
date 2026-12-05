@@ -1,0 +1,418 @@
+# F-dimension threshold registry (issue #23).
+#
+# Issue #23 requires the F-dimension thresholds to be "set from measured data
+# for the validated domain", with every row labelled by its evidence level.
+# No measured data exists in this repository, so every row below is either
+# PROPOSED (a value taken from the VS-1 protocol, not from a measurement) or
+# UNRESOLVED (no tool, no data, or both). There is deliberately no MEASURED row.
+#
+# Status semantics:
+#   PROPOSED    - an engineering proposal with a written derivation; may NOT be
+#                 used to pass or fail a run (tools/check_thresholds.py refuses)
+#   MEASURED    - confirmed from a hardware log at E2+; requires measured_from
+#                 and the evidence level, and only this status may gate a run
+#   UNRESOLVED  - no number is asserted; value must be null
+#
+# Rules enforced by tools/check_thresholds.py:
+#   * a non-UNRESOLVED row must carry a value and a source;
+#   * a MEASURED row must carry evidence E2-E4 and the log/report it came from;
+#   * an UNRESOLVED row must have value: null;
+#   * applying a threshold to an eval_run report is refused unless the row is
+#     MEASURED and the report itself is labelled E3 or E4.
+#
+# Derivation of the proposed rows is in docs/engineering/E3_THRESHOLD_PROTOCOL.md.
+# Changing a value without adding the measurement that justifies it is exactly
+# the failure mode issue #23 exists to prevent.
+
+schema_version: "1.0.0"
+proposals_doc: "docs/engineering/E3_THRESHOLD_PROTOCOL.md"
+last_updated: "2026-12-05"
+evidence_note: >-
+  No row in this file is measured. Simulation and synthetic logs (E0/E1) can
+  never populate a MEASURED row; see VALIDATION_STRATEGY section 2.
+
+rows:
+  # --- F1-F3: simulation-stack quality (no hardware referent) --------------
+  - id: "T-F1-01"
+    dimension: "F1"
+    metric: "run-to-run spread of final pose and key metrics over N identical seeded runs"
+    metric_field: "coefficient_of_variation"
+    tool: "tools/run_scenarios.py"
+    unit: "ratio"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "R05 section 8 (F1); no spread campaign recorded"
+    measured_from: null
+
+  - id: "T-F2-01"
+    dimension: "F2"
+    metric: "relative metric change when max_step_size is halved"
+    metric_field: "relative_metric_change"
+    tool: "tools/run_scenarios.py"
+    unit: "ratio"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "R05 section 8 (F2); no convergence campaign recorded"
+    measured_from: null
+
+  - id: "T-F3-01"
+    dimension: "F3"
+    metric: "real-time factor at the CI hardware class"
+    metric_field: "real_time_factor"
+    tool: "tools/run_scenarios.py"
+    unit: "ratio"
+    comparator: ">="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "R05 section 8 (F3); CI wall-clock budget not yet fixed"
+    measured_from: null
+
+  # --- F4/F14: kinematics, odometry and localisation (eval_run) ------------
+  - id: "T-F4-01"
+    dimension: "F4"
+    metric: "estimated-vs-ground-truth translational error, RMSE"
+    metric_field: "position_rmse_m"
+    tool: "tools/eval_run.py"
+    unit: "m"
+    comparator: "<="
+    value: 0.05
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 4.2, E3-T1"
+    measured_from: null
+
+  - id: "T-F4-02"
+    dimension: "F4"
+    metric: "estimated-vs-ground-truth translational error, maximum"
+    metric_field: "position_max_m"
+    tool: "tools/eval_run.py"
+    unit: "m"
+    comparator: "<="
+    value: 0.15
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 4.2, E3-T2"
+    measured_from: null
+
+  - id: "T-F4-03"
+    dimension: "F4"
+    metric: "heading error, RMSE"
+    metric_field: "yaw_rmse_rad"
+    tool: "tools/eval_run.py"
+    unit: "rad"
+    comparator: "<="
+    value: 0.02
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 4.2, E3-T3"
+    measured_from: null
+
+  - id: "T-F4-04"
+    dimension: "F4"
+    metric: "heading error, maximum"
+    metric_field: "yaw_max_rad"
+    tool: "tools/eval_run.py"
+    unit: "rad"
+    comparator: "<="
+    value: 0.05
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 4.2, E3-T4"
+    measured_from: null
+
+  - id: "T-F14-01"
+    dimension: "F14"
+    metric: "spread of per-floor position RMSE (max minus min across floor labels)"
+    metric_field: "per_floor_spread_m"
+    tool: "tools/eval_run.py"
+    unit: "m"
+    comparator: "<="
+    value: 0.03
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 4.2, E3-T10"
+    measured_from: null
+
+  # --- F5: longitudinal / yaw dynamics (eval_run) --------------------------
+  - id: "T-F5-01"
+    dimension: "F5"
+    metric: "commanded-vs-actual linear velocity error, RMSE"
+    metric_field: "vel_rmse_mps"
+    tool: "tools/eval_run.py"
+    unit: "m/s"
+    comparator: "<="
+    value: 0.02
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 4.2, E3-T5"
+    measured_from: null
+
+  - id: "T-F5-02"
+    dimension: "F5"
+    metric: "commanded-vs-actual linear velocity error, maximum"
+    metric_field: "vel_max_mps"
+    tool: "tools/eval_run.py"
+    unit: "m/s"
+    comparator: "<="
+    value: 0.05
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 4.2, E3-T6"
+    measured_from: null
+
+  - id: "T-F5-03"
+    dimension: "F5"
+    metric: "commanded-vs-actual angular velocity error, RMSE"
+    metric_field: "wvel_rmse_rads"
+    tool: "tools/eval_run.py"
+    unit: "rad/s"
+    comparator: "<="
+    value: 0.02
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 4.2, E3-T7"
+    measured_from: null
+
+  - id: "T-F5-04"
+    dimension: "F5"
+    metric: "commanded-vs-actual angular velocity error, maximum"
+    metric_field: "wvel_max_rads"
+    tool: "tools/eval_run.py"
+    unit: "rad/s"
+    comparator: "<="
+    value: 0.05
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 4.2, E3-T8"
+    measured_from: null
+
+  # --- F6-F8: not computed by the current tooling --------------------------
+  - id: "T-F6-01"
+    dimension: "F6"
+    metric: "stopping distance vs commanded speed, payload and floor type"
+    metric_field: "stopping_distance_m"
+    tool: null
+    unit: "m"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 10, VS-1-e; no braking metric in eval_run"
+    measured_from: null
+
+  - id: "T-F7-01"
+    dimension: "F7"
+    metric: "slip ratio vs drive torque and load; yaw error in rotation"
+    metric_field: "slip_ratio"
+    tool: null
+    unit: "ratio"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "no friction/slip measurement tool; F7 needs the bench rig"
+    measured_from: null
+
+  - id: "T-F8-01"
+    dimension: "F8"
+    metric: "motor/drive electrical curve-fit residuals"
+    metric_field: "curve_fit_residual"
+    tool: null
+    unit: "ratio"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "no dyno data; blocked on the Phase 5 drive bench (issue #18)"
+    measured_from: null
+
+  # --- F9: payload effects --------------------------------------------------
+  - id: "T-F9-01"
+    dimension: "F9"
+    metric: "slope of position error against payload (least squares)"
+    metric_field: "payload_sensitivity_m_per_kg"
+    tool: "tools/eval_run.py"
+    unit: "m/kg"
+    comparator: "<="
+    value: 0.002
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 4.2, E3-T9"
+    measured_from: null
+
+  # --- F10-F13: sensor and latency dimensions ------------------------------
+  - id: "T-F10-01"
+    dimension: "F10"
+    metric: "LiDAR range bias and standard deviation vs range and reflectivity"
+    metric_field: "range_bias_m"
+    tool: null
+    unit: "m"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "no sensor bench data"
+    measured_from: null
+
+  - id: "T-F11-01"
+    dimension: "F11"
+    metric: "IMU bias instability and random walk"
+    metric_field: "bias_instability"
+    tool: "tools/allan_variance.py"
+    unit: "deg/h"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "tool exists, no real-sensor log; blocked on issue #19"
+    measured_from: null
+
+  - id: "T-F12-01"
+    dimension: "F12"
+    metric: "camera/depth task-level detection-rate difference vs hardware dataset"
+    metric_field: "detection_rate_delta"
+    tool: null
+    unit: "ratio"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "no labelled hardware dataset"
+    measured_from: null
+
+  - id: "T-F13-01"
+    dimension: "F13"
+    metric: "command-to-motion delay, 95th percentile"
+    metric_field: "cmd_to_motion_p95_ms"
+    tool: null
+    unit: "ms"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 10, VS-1-f; latency not in eval_run"
+    measured_from: null
+
+  # --- F15-F18 --------------------------------------------------------------
+  - id: "T-F15-01"
+    dimension: "F15"
+    metric: "energy per metre and per mission vs measured discharge"
+    metric_field: "energy_error_ratio"
+    tool: null
+    unit: "ratio"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "no battery discharge data"
+    measured_from: null
+
+  - id: "T-F16-01"
+    dimension: "F16"
+    metric: "emulated vs logged network delay distribution difference"
+    metric_field: "delay_p95_delta_ms"
+    tool: null
+    unit: "ms"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "no site Wi-Fi packet logs"
+    measured_from: null
+
+  - id: "T-F17-01"
+    dimension: "F17"
+    metric: "dynamic-obstacle speed/path distribution match"
+    metric_field: "obstacle_distribution_delta"
+    tool: null
+    unit: "ratio"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "no site observation dataset"
+    measured_from: null
+
+  - id: "T-F18-01"
+    dimension: "F18"
+    metric: "maximum deviation of the authored world from surveyed geometry"
+    metric_field: "max_geometry_deviation_m"
+    tool: null
+    unit: "m"
+    comparator: "<="
+    value: null
+    status: "UNRESOLVED"
+    evidence: null
+    source: "prerequisite for every E3 row; no survey exists (VS-1-a)"
+    measured_from: null
+
+  # --- F19-F20: fleet / site pilot (site_pilot_eval) -----------------------
+  - id: "T-F19-01"
+    dimension: "F19"
+    metric: "mission success rate at the site"
+    metric_field: "success_rate"
+    tool: "tools/site_pilot_eval.py"
+    unit: "ratio"
+    comparator: ">="
+    value: 0.9
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 8, E4-T1"
+    measured_from: null
+
+  - id: "T-F19-02"
+    dimension: "F19"
+    metric: "mean lane/reservation wait per mission"
+    metric_field: "wait_s_mean"
+    tool: "tools/site_pilot_eval.py"
+    unit: "s"
+    comparator: "<="
+    value: 30.0
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 8, E4-T3"
+    measured_from: null
+
+  - id: "T-F19-03"
+    dimension: "F19"
+    metric: "deadlock events per 100 missions"
+    metric_field: "deadlocks_per_100"
+    tool: "tools/site_pilot_eval.py"
+    unit: "events/100 missions"
+    comparator: "<="
+    value: 1.0
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 8, E4-T4"
+    measured_from: null
+
+  - id: "T-F20-01"
+    dimension: "F20"
+    metric: "paired site-vs-simulation mission duration difference"
+    metric_field: "paired_duration_delta_s"
+    tool: "tools/site_pilot_eval.py"
+    unit: "s"
+    comparator: "<="
+    value: 30.0
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 8, E4-T2 (absolute floor; 10% of the simulated mean when larger)"
+    measured_from: null
+
+  - id: "T-F20-02"
+    dimension: "F20"
+    metric: "paired missions spanning the task mix"
+    metric_field: "paired_missions"
+    tool: "tools/site_pilot_eval.py"
+    unit: "missions"
+    comparator: ">="
+    value: 10
+    status: "PROPOSED"
+    evidence: null
+    source: "E3_THRESHOLD_PROTOCOL section 8, E4-T5"
+    measured_from: null
