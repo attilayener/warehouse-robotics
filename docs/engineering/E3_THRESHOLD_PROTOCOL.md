@@ -105,6 +105,18 @@ stop-and-restart}.
 
 Every limit is **provisional**. None has been measured, and §7 defines how each is confirmed.
 
+### 4.3 Machine-readable registry
+
+The rows above are mirrored in [`config/thresholds/f-dimensions.yaml`](../../config/thresholds/f-dimensions.yaml),
+one row per (F-dimension, metric), with the status `PROPOSED`, `MEASURED` or
+`UNRESOLVED` and the provenance that justifies the value. `tools/check_thresholds.py`
+validates it against [`schemas/f-dimension-thresholds.schema.json`](../../schemas/f-dimension-thresholds.schema.json)
+and enforces the rule this protocol depends on: a `MEASURED` row needs evidence
+E2–E4 and the log it came from, and a run may only be passed or failed against a
+`MEASURED` row. With every row `PROPOSED`/`UNRESOLVED` — the current state — the
+tool refuses to judge a report, which is what keeps issue #23 open rather than
+quietly satisfied by a proposal.
+
 ## 5. Repeat count (N)
 
 - `N_min = 5` independent runs per condition set `[REC]` provisional floor.

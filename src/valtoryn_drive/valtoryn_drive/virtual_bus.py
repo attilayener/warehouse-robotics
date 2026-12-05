@@ -85,24 +85,35 @@ class SocketCanBus:
         self.name = f"socketcan:{channel}"
         self._notifier = None
         self._closed = False
+        self._subscribers: dict[int, list[RxCallback]] = {}
+        self._wildcard: list[RxCallback] = []
 
     @property
     def closed(self) -> bool:
         return self._closed
 
     def subscribe(self, arbitration_id: int, callback: RxCallback) -> None:
-        # python-can notifiers are set up per bus in start(); individual
-        # arbitration-id filtering happens in the daemon dispatch.
-        raise NotImplementedError(
-            "SocketCanBus drive-node dispatch is not implemented; physical drive support is unavailable"
-        )
+        """Register ``callback`` for frames with exactly ``arbitration_id``."""
+        self._subscribers.setdefault(arbitration_id, []).append(callback)
 
     def subscribe_all(self, callback: RxCallback) -> None:
+        """Register ``callback`` for every frame; starts the rx notifier once."""
+        self._wildcard.append(callback)
+        self._ensure_notifier()
+
+    def _ensure_notifier(self) -> None:
+        if self._notifier is not None:
+            return
         import can  # type: ignore
 
-        self._notifier = can.Notifier(
-            self._can, [lambda msg: callback(self._to_frame(msg))]
-        )
+        self._notifier = can.Notifier(self._can, [self._dispatch])
+
+    def _dispatch(self, msg) -> None:  # pragma: no cover - hardware path
+        frame = self._to_frame(msg)
+        for callback in list(self._wildcard):
+            callback(frame)
+        for callback in list(self._subscribers.get(frame.arbitration_id, [])):
+            callback(frame)
 
     @staticmethod
     def _to_frame(msg) -> CanFrame:  # pragma: no cover - hardware path
@@ -131,7 +142,9 @@ class SocketCanBus:
         self._can.shutdown()
 
 
-def open_bus(spec: str, bitrate: int = 500_000) -> VirtualCanBus | SocketCanBus:
+def open_bus(
+    spec: str, bitrate: int = 500_000
+) -> VirtualCanBus | SocketCanBus:
     """Open a bus from a spec string: ``virtual[:name]`` or ``socketcan:IFACE``."""
     if spec == "virtual" or spec.startswith("virtual:"):
         name = spec.split(":", 1)[1] if ":" in spec else "virtual0"

@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "drive-conformance.schema.json",
+  "title": "Valtoryn CiA 402 drive conformance record",
+  "description": "Per-drive conformance evidence produced by tools/run_drive_bench_check.py. E2 records come from a physical bench run (issue #18) and are the only ones that may back MEASURED parameter-registry entries; E1 records come from the virtual bus and validate the harness only.",
+  "type": "object",
+  "required": ["schema", "evidence", "mode", "bus", "drives", "result"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "drive-conformance/1" },
+    "phase": { "type": "integer" },
+    "issue": { "type": "string" },
+    "evidence": {
+      "type": "string",
+      "enum": ["E1", "E2"],
+      "description": "E2 = physical hardware, E1 = software simulation of the bench"
+    },
+    "mode": { "type": "string", "enum": ["simulate", "hardware"] },
+    "bus": {
+      "type": "object",
+      "required": ["spec"],
+      "additionalProperties": false,
+      "properties": {
+        "spec": { "type": "string" },
+        "bitrate": { "type": "integer", "minimum": 10000 }
+      }
+    },
+    "started_at": { "type": "string" },
+    "duration_s": { "type": "number", "minimum": 0 },
+    "drives": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "node_id", "checks", "result"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "node_id": { "type": "integer", "minimum": 1, "maximum": 127 },
+          "model": { "type": "string" },
+          "eds": { "type": "object" },
+          "checks": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["name", "status", "detail"],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string" },
+                "status": { "type": "string", "enum": ["pass", "fail", "skip"] },
+                "detail": { "type": "string" }
+              }
+            }
+          },
+          "capabilities": { "type": "object" },
+          "measured": { "type": "object" },
+          "result": { "type": "string", "enum": ["pass", "fail"] }
+        }
+      }
+    },
+    "result": { "type": "string", "enum": ["pass", "fail"] },
+    "notes": { "type": "string" }
+  }
+}

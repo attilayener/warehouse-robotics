@@ -25,6 +25,9 @@ jobs:
       - name: Robot config and manifest checks
         run: python tools/check_config.py
 
+      - name: F-dimension threshold registry
+        run: python tools/check_thresholds.py
+
       - name: ROS interface and BT XML static checks
         run: python tools/check_interfaces.py
 
@@ -60,6 +63,9 @@ jobs:
 
       - name: Offline unit tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: CiA 402 bench-harness self-test (simulated, E1)
+        run: python tools/run_drive_bench_check.py --simulate --out /tmp/drive_conformance.json
 
   ros-jazzy-build-and-test:
     runs-on: ubuntu-latest
