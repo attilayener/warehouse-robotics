@@ -48,6 +48,92 @@
         "rmw": {
           "type": "string",
           "description": "e.g. rmw_fastrtps_cpp, rmw_zenoh_cpp. Never mix RMWs in one system."
+        },
+        "power_budget": {
+          "type": "object",
+          "description": "Power budget for the robot configuration. Contains per-module power estimates and total system power budget.",
+          "additionalProperties": false,
+          "properties": {
+            "total_watts": {
+              "type": "number",
+              "description": "Total system power budget in watts."
+            },
+            "modules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "instance": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Module instance name matching a module in the robot configuration."
+                  },
+                  "average_watts": {
+                    "type": "number",
+                    "description": "Average power consumption in watts during normal operation."
+                  },
+                  "peak_watts": {
+                    "type": "number",
+                    "description": "Peak power consumption in watts during transient operations."
+                  },
+                  "duty_cycle": {
+                    "type": "number",
+                    "description": "Duty cycle fraction (0.0-1.0) representing average utilization."
+                  }
+                }
+              },
+              "description": "Per-module power estimates. Each instance must match a module in the robot configuration."
+            }
+          }
+        },
+        "thermal_budget": {
+          "type": "object",
+          "description": "Thermal budget for the robot configuration. Contains thermal design parameters and limits.",
+          "additionalProperties": false,
+          "properties": {
+            "maximum_case_temperature_c": {
+              "type": "number",
+              "description": "Maximum allowable case temperature in degrees Celsius."
+            },
+            "maximum_motor_temperature_c": {
+              "type": "number",
+              "description": "Maximum allowable motor temperature in degrees Celsius."
+            },
+            "thermal_resistance_c_per_w": {
+              "type": "number",
+              "description": "Thermal resistance in Celsius per watt for heat sink design."
+            },
+            "safety_margin_c": {
+              "type": "number",
+              "description": "Temperature safety margin in degrees Celsius."
+            }
+          }
+        },
+        "can_bus_budget": {
+          "type": "object",
+          "description": "CAN bus budget for the robot configuration. Contains message rate limits and ID mapping.",
+          "additionalProperties": false,
+          "properties": {
+            "max_message_rate_hz": {
+              "type": "integer",
+              "description": "Maximum CAN bus message rate in messages per second."
+            },
+            "allocated_ids": {
+              "type": "array",
+              "items": { "type": "integer", "minimum": 0, "maximum": 2047 },
+              "description": "Allocaded CAN message IDs. Must not overlap (gate C2)."
+            },
+            "reserved_ids": {
+              "type": "array",
+              "items": { "type": "integer", "minimum": 0, "maximum": 2047 },
+              "description": "Reserved CAN message IDs for future use."
+            },
+            "error_rollover": {
+              "type": "boolean",
+              "description": "Whether CAN bus error rollover is enabled."
+            }
+          }
         }
       }
     }

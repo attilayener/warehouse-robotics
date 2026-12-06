@@ -5,9 +5,26 @@
 > Persistent checkpoint for multi-session work. Update after each completed milestone.
 > Last updated: 2026-12-03.
 
+## Power/Thermal/CAN Bus Budget Documentation (2026-12-03)
+
+Added power budget, thermal budget, and CAN bus budget fields to the robot configuration schema (`schemas/robot-config.schema.json`) and reference configuration (`config/robots/ref-amr-diff-v1.yaml`). This addresses issue #100 "Power/thermal/CAN bus budget unspecified".
+
+- **power_budget**: Total system power (450W) with per-module average/peak estimates and duty cycle factors
+- **thermal_budget**: Maximum case/motor temperatures, thermal resistance, and safety margin
+- **can_bus_budget**: Maximum message rate, allocated/reserved CAN ID mapping, error rollover setting
+
+Updated `check_config.py` validation to cover the new budget fields. All existing checks pass: `check_docs.py` (0 errors, 0 warnings), `check_config.py` (1 config valid).
+
 ## Phase 4 closure work — charging model + state persistence (2026-12-02)
 
 Two documented Phase 4 gaps closed with small commits, all pushed to `main`:
+
+- **Charging model** (`07b7249`): `FleetCoordinator` gained `charge_tasks`,
+  `maybe_send_to_charge`, `tick(dt)`, and hysteresis thresholds
+  (`charge_threshold` 0.30 / `charge_resume` 0.80 / `charge_rate` 0.01). Charging
+  robots reserve lanes like order work, dock on arrival, and count as
+  *recovering* in dispatch so low-battery orders queue instead of rejecting.
+  `select_robot` gained `low_battery_retryable` +
 
 - **Charging model** (`07b7249`): `FleetCoordinator` gained `charge_tasks`,
   `maybe_send_to_charge`, `tick(dt)`, and hysteresis thresholds

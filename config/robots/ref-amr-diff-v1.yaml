@@ -65,3 +65,28 @@ target:
   backend: "mock"
   ros_distro: "jazzy"   # Standardized on Jazzy LTS (Ubuntu 24.04 ↔ JetPack 7.2 alignment)
   rmw: "rmw_fastrtps_cpp"
+  power_budget:
+    total_watts: 450
+    modules:
+      - instance: "base"
+        average_watts: 120
+        peak_watts: 200
+        duty_cycle: 0.6
+      - instance: "compute_primary"
+        average_watts: 80
+        peak_watts: 150
+        duty_cycle: 0.5
+      - instance: "nav_lidar"
+        average_watts: 30
+        peak_watts: 50
+        duty_cycle: 0.8
+  thermal_budget:
+    maximum_case_temperature_c: 85
+    maximum_motor_temperature_c: 100
+    thermal_resistance_c_per_w: 0.5
+    safety_margin_c: 15
+  can_bus_budget:
+    max_message_rate_hz: 1000
+    allocated_ids: [1, 2, 3, 10, 11, 12]
+    reserved_ids: [100, 101, 102]
+    error_rollover: false

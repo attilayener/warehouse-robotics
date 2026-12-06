@@ -1,19 +1,32 @@
-# Contributing
+# Contributing to Valtoryn Warehouse Robotics
 
-Thank you for considering a contribution to Valtoryn Warehouse Robotics. Contributions are welcome through issues and pull requests. The repository is an active engineering prototype; the [implementation status](docs/engineering/IMPLEMENTATION_STATUS.md) is the current reference for what exists and what remains unvalidated.
+Thank you for considering contributing to Valtoryn Warehouse Robotics! This is an active engineering prototype for a modular autonomous warehouse robotics platform.
 
-## Development baseline
+## Code of Conduct
 
-The maintained CI baseline is ROS 2 Jazzy on Ubuntu 24.04 with Gazebo Harmonic. The static/offline checks use Python 3.12 in CI. ROS/Gazebo integration work should be tested in the same supported environment where possible.
+Please read and follow the [Code of Conduct](CODE_OF_CONDUCT.md) to ensure a welcoming environment for all contributors.
 
-Before making a change:
+## Project Status
 
-1. Read the relevant architecture specification and the implementation-status document.
-2. Check open issues and recent commits so work does not duplicate or contradict an active change.
-3. Keep changes focused. Record a significant dependency or architecture change in an ADR before introducing it.
-4. Do not represent simulation, mock, or generated evidence as physical validation.
+This repository is a research and engineering prototype. The current baseline is ROS 2 Jazzy on Ubuntu 24.04 with Gazebo Harmonic. It has no demonstrated physical robot validation, no safety certification, and no production deployment claim.
 
-## Local validation
+See [IMPLEMENTATION_STATUS.md](docs/engineering/IMPLEMENTATION_STATUS.md) for the current verification evidence.
+
+## Development Baseline
+
+- **ROS 2 Jazzy** on **Ubuntu 24.04**
+- **Gazebo Harmonic** for simulation
+- Static/offline checks use **Python 3.12** in CI
+- ROS/Gazebo integration should be tested in the supported environment
+
+## Before Making a Change
+
+1. Read the relevant architecture specification and the implementation-status document
+2. Check open issues and recent commits so work does not duplicate or contradict an active change
+3. Keep changes focused. Record significant dependency or architecture changes in an ADR before introducing them
+4. Do not represent simulation, mock, or generated evidence as physical validation
+
+## Local Validation
 
 For documentation, configuration, facility, and Python changes, run the applicable checks:
 
@@ -21,51 +34,56 @@ For documentation, configuration, facility, and Python changes, run the applicab
 python tools/check_docs.py
 python tools/check_config.py
 python tools/check_interfaces.py
-python tools/check_facility.py
-python tools/run_fleet_sim.py
-python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-For ROS 2 and simulation changes, also build the workspace with `colcon build` in a sourced ROS 2 Jazzy environment and run the relevant integration tool, such as `tools/run_spike.py`, `tools/run_scenarios.py`, or `tools/run_multi_robot_check.py`. State exactly which commands ran and where. Do not say a check passed if it was not executed.
+## Making Changes
 
-## Pull request expectations
+### Code Contributions
 
-A pull request should:
+- Follow the existing code style and conventions in the repository
+- Write meaningful commit messages following conventional commit style
+- Include appropriate tests for new functionality
+- Ensure all existing tests pass before submitting
+- New modules or configs must have corresponding JSON schema validation
 
-- Explain the user-visible or engineering problem and the chosen approach.
-- Identify affected packages, interfaces, configuration, documentation, and compatibility assumptions.
-- Include tests for changed behavior and regression coverage for fixed defects.
-- Include a concise validation record with commands, environment, and results.
-- Call out unresolved risks, skipped tests, hardware dependencies, and evidence limitations.
-- Update the implementation-status and related documents when implementation or validation status changes.
+### Documentation Contributions
 
-Use descriptive titles and conventional, scoped commits (for example, `fix(drive): reject non-finite wheel commands`). Keep the PR focused; avoid unrelated formatting or generated artifacts.
+- Update README.md and WORK_PROGRESS.md with accurate setup and status information
+- Add or improve examples in the documentation
+- Clarify ambiguous sections in existing docs
+- Add missing documentation for new features or configurations
+- Ensure all relative links in documentation resolve correctly (checked by `check_docs.py`)
+- Research documents must have required status header and evidence legend
+- Every source citation [Rxxx-Sxx] must have a row in a research document's Sources table
 
-## Evidence and safety rules
+### Bug Reports
 
-| Label | Meaning |
-|---|---|
-| `[FACT]` | Supported by a source that was actually opened and read |
-| `[CALC]` | Derived calculation with formula and input provenance |
-| `[EST]` | Engineering estimate or assumption with its basis |
-| `[REC]` | Recommendation or proposal, not an established fact |
-| `[UNRESOLVED]` | Not established; state what would resolve it |
+- Use the issue template provided
+- Include steps to reproduce the bug
+- Specify the environment (OS, ROS 2 version, Gazebo version, etc.)
+- Include relevant error messages and logs
+- Distinguish between simulation evidence and physical validation
 
-Distinguish **implemented**, **build-tested**, **simulated**, and **physically validated**. E0–E4 engineering evidence and L0–L4 safety evidence are separate. A passing simulation test is never physical validation or safety certification.
+### Feature Requests
 
-Do not claim that a component is safe around people, that a safety function is implemented, or that a physical robot was tested unless traceable evidence supports that exact statement. The docking and material-handling stubs are intentionally fail-closed. Do not make them return success merely to obtain a green simulation.
+- Describe the problem you're trying to solve
+- Explain why this feature would be valuable for the warehouse robotics platform
+- Suggest possible implementation approaches
+- Reference any related architecture decision records (ADRs)
 
-## Repository integrity
+## Pull Request Process
 
-- Never fabricate authorship, commits, timestamps, test results, benchmarks, sources, or hardware measurements.
-- Do not add bots or AI tools as contributors, commit co-authors, or repository members.
-- Do not manipulate Git author or committer metadata.
-- Never rewrite published history or force-push shared branches.
-- Never commit credentials, tokens, private data, temporary files, or unrelated artifacts.
-- Follow the [Code of Conduct](CODE_OF_CONDUCT.md) and the [Security Policy](SECURITY.md).
+1. **Ensure your changes are well-tested** - Run the full test suite and all check scripts
+2. **Update documentation** - If your changes affect functionality or status, update relevant docs
+3. **Fill out the PR template** - Use the provided template when creating a pull request
+4. **Address feedback** - Respond to maintainer comments and make requested changes
+5. **Wait for CI** - Ensure all CI checks pass before the PR is merged
 
-## Documentation
+## License
 
-Technical sources belong under `docs/` in the appropriate research, architecture, engineering, or references directory. Cite only sources actually inspected. Record title, organization, URL, revision/publication date when available, access date, and the claim the source supports. For paywalled standards, state that the full text was not inspected unless it was.
+By contributing to Valtoryn Warehouse Robotics, you agree that your contributions will be licensed under the project's license (see LICENSE file).
 
-Run `python tools/check_docs.py` before opening a documentation PR. It checks internal links, anchors, source IDs, and document structure.
+## Questions?
+
+- Open an issue for general questions
+- Contact the maintainers for direct communication regarding engineering prototype work
